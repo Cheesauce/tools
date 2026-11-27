@@ -123,6 +123,7 @@ button, input, select { font: inherit; color: inherit; }
 .tbox { position: absolute; padding: 0; border: 0; background: transparent; outline: 1px dashed rgb(181 42 45 / .45); outline-offset: 1px; border-radius: 2px; cursor: text; }
 .tbox:hover, .tbox:focus-visible { background: rgb(181 42 45 / .12); outline: 1.5px solid #b52a2d; }
 .cover { position: absolute; pointer-events: none; }
+.cover .cline { position: absolute; display: block; background: #1a1a1a; }
 .field.cb { aspect-ratio: 1; display: grid; place-items: center; background: #fff; border: 1.5px solid #2a2d33; border-radius: 2px; }
 .field.cb svg { width: 82%; height: 82%; color: #14171f; pointer-events: none; }
 .field.input { display: flex; align-items: center; overflow: hidden; background: rgb(181 42 45 / .06); border: 1.5px dashed #8a8f99; border-radius: 3px; }
@@ -379,6 +380,9 @@ dialog.pv[open] { display: grid; grid-template-rows: auto 1fr auto; }
 .fmtbar .swatches button { min-width: 0; width: 20px; height: 20px; padding: 0; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px var(--line); }
 .fmtbar .swatches button:hover { background: var(--c); box-shadow: 0 0 0 2px var(--accent); }
 .fmtbar input[type="color"] { width: 26px; height: 26px; padding: 0; border: 0; background: none; cursor: pointer; }
+.chip .editby { display: inline-flex; padding: 2px; border-radius: 999px; background: rgb(127 127 127 / .25); }
+.chip .editby button { background: transparent; }
+.chip .editby button[aria-pressed="true"] { background: var(--bg); color: var(--ink); }
 .growtag { position: absolute; top: 100%; right: 0; margin-top: 3px; padding: 2px 7px; border-radius: 999px; background: #b52a2d; color: #fff; font: 700 11px var(--font-body); white-space: nowrap; pointer-events: none; }
 .fmtbar .fsep { width: 1px; height: 22px; margin: 0 4px; background: var(--line); }
 dialog.lb { width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; background: rgb(12 13 16 / .96); color: #f1f1f3; }
@@ -515,12 +519,12 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     </aside>
 
     <main class="viewer" id="viewer">
-      <div class="chip" id="chip" hidden><span id="chipText">Click a page to place it</span><button type="button" id="chipCancel">Cancel</button></div>
+      <div class="chip" id="chip" hidden><span id="chipText">Click a page to place it</span><span class="editby" id="editBy" hidden role="group" aria-label="Edit by"><button type="button" data-m="line">Line</button><button type="button" data-m="para">Paragraph</button></span><button type="button" id="chipCancel">Cancel</button></div>
       <div class="findbar" id="findbar" hidden><span id="findText"></span><button type="button" id="findPrev" aria-label="Previous match">&#x2191;</button><button type="button" id="findNext" aria-label="Next match">&#x2193;</button><button type="button" id="findClose" aria-label="Close search">&#x2715;</button></div>
       <button type="button" class="paneltoggle" id="panelToggle" aria-expanded="true" aria-controls="toolsPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span>Hide tools</span></button>
       <div class="fmtbar" id="fmtbar" hidden role="toolbar" aria-label="Format the selected item">
         <span class="ftext">
-          <select id="fFont" class="input" aria-label="Font"><option value="orig">Original font</option><option value="sans">Helvetica</option><option value="serif">Times</option><option value="mono">Courier</option></select>
+          <select id="fFont" class="input" aria-label="Font"><option value="orig">Original font</option><optgroup label="Standard PDF fonts"><option value="sans">Helvetica</option><option value="serif">Times</option><option value="mono">Courier</option></optgroup></select>
           <button type="button" id="fSmaller" aria-label="Smaller text" title="Smaller">A&#x2212;</button>
           <input id="fSize" class="input" type="number" min="4" max="144" step="0.5" aria-label="Font size in points" title="Size in points">
           <button type="button" id="fBigger" aria-label="Bigger text" title="Bigger">A+</button>
@@ -724,6 +728,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
 
   /* ---------- placing ---------- */
   function arm(item, label) {
+    $('#editBy').hidden = true;
     if (editing) setEditing(false);
     $('#chipCancel').textContent = 'Cancel';
     state.armed = item;
@@ -775,7 +780,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   function addField(f) { state.fields.push(f); mountField(f); select(f); commit(); }
   // Undo history: snapshots of the placed items, taken after each finished change.
   const hist = { past: [], future: [], last: '[]' };
-  const snapshot = () => JSON.stringify(state.fields.map(({ el, coverEl, ...d }) => d));
+  const snapshot = () => JSON.stringify(state.fields.map(({ el, coverEl, coverEl2, ...d }) => d));
   function commit() {
     const s = snapshot(); if (s === hist.last) return;
     hist.past.push(hist.last); if (hist.past.length > 100) hist.past.shift();
@@ -783,7 +788,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   }
   function resetHistory() { hist.past = []; hist.future = []; hist.last = '[]'; }
   function restore(s) {
-    for (const f of state.fields) { f.el.remove(); if (f.coverEl) f.coverEl.remove(); }
+    for (const f of state.fields) { f.el.remove(); if (f.coverEl) f.coverEl.remove(); if (f.coverEl2) f.coverEl2.remove(); }
     state.fields = []; state.selected = null; updateFmtBar();
     for (const d of JSON.parse(s)) { state.fields.push(d); mountField(d); }
     hist.last = s;
@@ -828,7 +833,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     else if (op === 'dup') { const [cp] = await pdf.copyPages(pdf, [i]); pdf.insertPage(i + 1, cp); }
     else pdf.removePage(i);
     const bytes = new Uint8Array(await pdf.save());
-    const repage = (f, n) => { f.page = n; if (f.srcKey) f.srcKey = n + ':' + f.srcKey.split(':')[1]; return f; };
+    const rekey = (k, n) => n + ':' + k.split(':')[1];
+    const repage = (f, n) => { f.page = n; if (f.srcKey) f.srcKey = rekey(f.srcKey, n); if (f.srcKeys) f.srcKeys = f.srcKeys.map((k) => rekey(k, n)); return f; };
     const fields = JSON.parse(hist.last).flatMap((f) => {
       if (op === 'del') return f.page === i ? [] : [f.page > i ? repage(f, f.page - 1) : f];
       const out = [f.page > i ? repage(f, f.page + 1) : f];
@@ -840,7 +846,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     toast(op === 'blank' ? 'Blank page added after page ' + (i + 1) + '.' : op === 'dup' ? 'Page ' + (i + 1) + ' duplicated.' : 'Page ' + (i + 1) + ' deleted. Press Ctrl/Cmd+Z to undo.');
   }
   function removeField(f) {
-    state.fields = state.fields.filter((x) => x !== f); f.el.remove(); if (f.coverEl) f.coverEl.remove(); if (state.selected === f) state.selected = null;
+    state.fields = state.fields.filter((x) => x !== f); f.el.remove(); if (f.coverEl) f.coverEl.remove(); if (f.coverEl2) f.coverEl2.remove(); if (state.selected === f) state.selected = null;
     updateFmtBar();
     if (f.srcKey && editing) renderTextBoxes(state.pages[f.page]);
     queueRelayout();
@@ -859,9 +865,9 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     if (target && f.el.parentElement !== target.overlay) target.overlay.append(f.el); // it moved to another page
     const vy = onExtra ? f.y * H0 : pos.vy;
     f.el.style.left = f.x * 100 + '%'; f.el.style.top = (vy / H0) * 100 + '%';
-    if (f.coverEl && f.cover) {
-      if (target && f.coverEl.parentElement !== target.overlay) target.overlay.append(f.coverEl);
-      f.coverEl.style.top = (f.cover.y + (vy - f.y * H0) / H0) * 100 + '%';
+    for (const [ck, ek] of [['cover', 'coverEl'], ['cover2', 'coverEl2']]) if (f[ek] && f[ck]) {
+      if (target && f[ek].parentElement !== target.overlay) target.overlay.append(f[ek]);
+      f[ek].style.top = (f[ck].y + (vy - f.y * H0) / H0) * 100 + '%';
     }
     if (f.type === 'image' || f.type === 'cb') f.el.style.width = f.w * 100 + '%';
     else if (f.type === 'input') { f.el.style.width = f.w * 100 + '%'; f.el.style.height = f.h * 100 + '%'; }
@@ -881,10 +887,10 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     } else if (f.type === 'input') {
       el.innerHTML = '<span class="lbl">Fill-in field</span>'; el.title = 'A fillable text box in the saved PDF';
     } else {
-      if (f.cover) {
-        const c = document.createElement('div'); c.className = 'cover'; f.coverEl = c;
-        Object.assign(c.style, { left: f.cover.x * 100 + '%', top: f.cover.y * 100 + '%', width: f.cover.w * 100 + '%', height: f.cover.h * 100 + '%', background: f.cover.color });
-        state.pages[f.page].overlay.append(c);
+      for (const [ck, ek] of [['cover', 'coverEl'], ['cover2', 'coverEl2']]) if (f[ck]) {
+        const c = document.createElement('div'); c.className = 'cover'; f[ek] = c; const r = f[ck];
+        Object.assign(c.style, { left: r.x * 100 + '%', top: r.y * 100 + '%', width: r.w * 100 + '%', height: r.h * 100 + '%', background: r.color });
+        state.pages[f.page].overlay.append(c); coverLines(f, ck, ek);
       }
       const t = document.createElement('span'); t.className = 'txt'; t.textContent = f.text;
       t.setAttribute('contenteditable', 'true'); t.spellcheck = false;
@@ -892,14 +898,14 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
         f.text = t.innerText.replace(/\n$/, ''); styleText(f); fitText(f);
         clearTimeout(typingTimer); typingTimer = setTimeout(commit, 700); // a pause in typing is one undo step if (f.box && state.selected === f) updateFmtBar(); // show the fitted size
         if (f.ofont && !f.warned && f.text.split('\n').some((l) => encodeOrig(f.ofont, l) === null)) {
-          f.warned = true; toast('A character you typed is not in this PDF\'s font, so this line will use a similar standard font.');
+          f.warned = true; toast('Some letters you typed are not in this PDF\'s font. Those letters will use a similar standard font.');
         }
       });
       t.addEventListener('blur', () => { // an emptied edit still hides the old text
         if (!f.text.trim() && !f.cover) { removeField(f); return; }
         commit();
       });
-      el.append(t); styleText(f); fitText(f);
+      el.append(t); styleText(f); fitText(f); if (f.gfont) ensureGFont(f);
     }
     const handle = document.createElement('div'); handle.className = 'handle'; handle.title = 'Resize';
     const x = document.createElement('button'); x.type = 'button'; x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Remove');
@@ -1271,7 +1277,15 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     const pdf = await PDFDocument.load(state.bytes, { ignoreEncryption: true });
     const font = await pdf.embedFont(StandardFonts.Helvetica);
     const FONTS = { sans: ['Helvetica', 'HelveticaBold', 'HelveticaOblique', 'HelveticaBoldOblique'], serif: ['TimesRoman', 'TimesRomanBold', 'TimesRomanItalic', 'TimesRomanBoldItalic'], mono: ['Courier', 'CourierBold', 'CourierOblique', 'CourierBoldOblique'] }, fontCache = {};
-    const fontFor = async (f) => { const k = FONTS[f.font || 'sans'][(f.bold ? 1 : 0) + (f.italic ? 2 : 0)]; return fontCache[k] || (fontCache[k] = await pdf.embedFont(StandardFonts[k])); };
+    const gfEmbed = {};
+    const fontFor = async (f) => {
+      if (f.gfont && GF[f.gfont]) {
+        const key = f.gfont + (f.bold ? 'b' : '') + (f.italic ? 'i' : '');
+        if (!gfEmbed[key]) { pdf.registerFontkit(await loadFontkit()); gfEmbed[key] = pdf.embedFont(await gfBytes(f.gfont, f.bold, f.italic), { subset: true }); }
+        return gfEmbed[key];
+      }
+      const k = FONTS[f.font || 'sans'][(f.bold ? 1 : 0) + (f.italic ? 2 : 0)];
+      return fontCache[k] || (fontCache[k] = await pdf.embedFont(StandardFonts[k])); };
     const toRgb = (h) => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
     let pages = pdf.getPages(); const cache = new Map();
     const fontRefs = new Map(), fontKeys = new Map();
@@ -1291,13 +1305,14 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     }
     const form = pdf.getForm();
     const uniq = (prefix) => { let i = 1, n; do { n = prefix + '_' + i++; } while (form.getFieldMaybe(n)); return n; };
+    const srcCache = {}, srcOf = (i) => srcCache[i] || (srcCache[i] = pageSource(pdf, pages[i])); // read pages before any is redrawn
     const grows = state.fields.some((f) => f.grow && f.growBy > 0.5);
     let flow = null;
     if (grows) { for (const p of state.pages) await ensureLayout(p); flow = computeFlow(); }
     if (flow) {
       const pdfY = (P, v) => P.vp1.convertToPdfPoint(0, v)[1], N = pages.length;
       const used = new Set(); flow.pages.forEach((ops) => ops && ops.forEach((o) => used.add(o.src))); flow.extra.forEach((ops) => ops.forEach((o) => used.add(o.src)));
-      const srcs = {}; for (const i of used) srcs[i] = pageSource(pdf, pages[i]); // read every page before any is redrawn
+      const srcs = {}; for (const i of used) srcs[i] = srcOf(i);
       const embed = (o) => {
         const P = state.pages[o.src], mb = pages[o.src].getMediaBox(), y0 = pdfY(P, o.s0), y1 = pdfY(P, o.s1), yk = pdfY(P, o.keepTo ?? o.s1);
         return pdf.embedPage(bandPage(pdf, srcs[o.src], o.slice ? () => false : (ty) => ty <= y0 + 0.5 && ty > yk + 0.5), { left: mb.x, bottom: y1, right: mb.x + mb.width, top: y0 });
@@ -1322,7 +1337,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     }
     const moved = (f0) => { // where an item ends up after the flow
       const H0 = state.pages[f0.page].vp1.height, pos = flowPos(flow, f0.page, f0.y * H0), dy = pos.vy - f0.y * H0;
-      return { ...f0, pageOut: pos.page, y: pos.vy / H0, cover: f0.cover && { ...f0.cover, y: f0.cover.y + dy / H0 } };
+      return { ...f0, pageOut: pos.page, y: pos.vy / H0, cover: f0.cover && { ...f0.cover, y: f0.cover.y + dy / H0 }, cover2: f0.cover2 && { ...f0.cover2, y: f0.cover2.y + dy / H0 } };
     };
     for (const f0 of state.fields) {
       const f = moved(f0);
@@ -1347,31 +1362,46 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
         if (!img) { img = await pdf.embedPng(dataUrlToBytes(f.src)); cache.set(f.src, img); }
         page.drawImage(img, { x, y, width: w, height: h, rotate });
       } else {
-        if (f.cover) {
-          const c = f.cover, [cx, cy] = vp.convertToPdfPoint(c.x * W, (c.y + c.h) * H);
+        for (const ck of ['cover', 'cover2']) if (f[ck]) {
+          const c = f[ck], [cx, cy] = vp.convertToPdfPoint(c.x * W, (c.y + c.h) * H);
           page.drawRectangle({ x: cx, y: cy, width: c.w * W, height: c.h * H, color: toRgb(c.color), rotate });
+          if (!P.rotate) { // put back the page's own lines and shading in that spot (borders the text was touching), without its text
+            const c0 = f0[ck], cutV = f0.grow && f0.box && f0.box.bottom != null ? f0.box.bottom * H - 2.4 : Infinity, artBottom = Math.min((c0.y + c0.h) * H, cutV);
+            if (artBottom <= c0.y * H + 0.5) continue; // that spot belongs to the stretched part of the row
+            const [ax, ay] = vp.convertToPdfPoint(c0.x * W, artBottom), [bx, by] = vp.convertToPdfPoint((c0.x + c0.w) * W, c0.y * H);
+            const art = await pdf.embedPage(bandPage(pdf, srcOf(f0.page), () => false), { left: ax, bottom: ay, right: bx, top: by });
+            page.drawPage(art, { x: cx, y: cy + (ay - vp.convertToPdfPoint(c0.x * W, (c0.y + c0.h) * H)[1]) }); // same spot, even when cut short above the growth point
+          }
         }
         const text = (f.text || '').replace(/\s+$/, ''); if (!text) continue;
         const tfont = await fontFor(f), tcolor = f.color ? toRgb(f.color) : rgb(0.08, 0.09, 0.12);
         const size = f.fs * H; const lines = wrapLines(f, text, W);
-        const hexes = f.ofont ? lines.map((l) => encodeOrig(f.ofont, l)) : null;
-        if (hexes && hexes.every((h) => h !== null)) {
-          const key = await origFontKey(f.ofont.base, f.pageOut, page);
-          if (key) {
-            const a = (P.rotate * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), c = f.color ? toRgb(f.color) : rgb(0.08, 0.09, 0.12);
-            const { pushGraphicsState, popGraphicsState, beginText, endText, setFontAndSize, setTextMatrix, showText, setFillingRgbColor, PDFHexString } = PDFLib;
-            hexes.forEach((hx, i) => {
-              const [x, y] = vp.convertToPdfPoint(f.x * W, f.y * H + size * (1.0 + 1.2 * i));
-              page.pushOperators(pushGraphicsState(), setFillingRgbColor(c.red, c.green, c.blue), beginText(), setFontAndSize(key, size),
-                setTextMatrix(cos, sin, -sin, cos, x, y), showText(PDFHexString.of(hx)), endText(), popGraphicsState());
-            });
-            continue;
-          }
+        const key = f.ofont ? await origFontKey(f.ofont.base, f.pageOut, page) : null;
+        if (key) { // the PDF's own font; only letters it lacks use the closest standard font
+          const a = (P.rotate * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a), c = f.color ? toRgb(f.color) : rgb(0.08, 0.09, 0.12);
+          const { pushGraphicsState, popGraphicsState, beginText, endText, setFontAndSize, setTextMatrix, showText, setFillingRgbColor, PDFHexString } = PDFLib;
+          const of = f.ofont, ow = (ch) => ((of.wd && of.wd[ch]) || of.dw || 500) / 1000 * size;
+          lines.forEach((line, i) => {
+            let [x, y] = vp.convertToPdfPoint(f.x * W + (i ? 0 : f.indent || 0), f.y * H + size * ((f.bl || 1) + (f.lh || 1.2) * i));
+            for (const run of splitRuns(line, of)) {
+              let w = 0;
+              if (run.orig) {
+                page.pushOperators(pushGraphicsState(), setFillingRgbColor(c.red, c.green, c.blue), beginText(), setFontAndSize(key, size),
+                  setTextMatrix(cos, sin, -sin, cos, x, y), showText(PDFHexString.of(encodeOrig(of, run.text))), endText(), popGraphicsState());
+                w = [...run.text].reduce((acc, ch) => acc + ow(ch), 0);
+              } else {
+                let t2 = run.text; try { tfont.encodeText(t2); } catch { t2 = t2.replace(/[^\x20-\x7e\xa0-\xff]/g, '?'); }
+                page.drawText(t2, { x, y, size, font: tfont, color: tcolor, rotate }); w = tfont.widthOfTextAtSize(t2, size);
+              }
+              x += w * cos; y += w * sin;
+            }
+          });
+          continue;
         }
         let encodable = true; try { tfont.encodeText(text.replace(/\n/g, ' ')); } catch { encodable = false; }
         if (encodable) {
           lines.forEach((line, i) => {
-            const [x, y] = vp.convertToPdfPoint(f.x * W, f.y * H + size * (1.0 + 1.2 * i));
+            const [x, y] = vp.convertToPdfPoint(f.x * W + (i ? 0 : f.indent || 0), f.y * H + size * ((f.bl || 1) + (f.lh || 1.2) * i));
             page.drawText(line, { x, y, size, font: tfont, color: tcolor, rotate });
           });
         } else {
@@ -1551,7 +1581,10 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   function fontEncoder(fobj, loaded) {
     if (!fobj || fobj.isType3Font || !fobj.toUnicode || !fobj.name) return null;
     const tu = fobj.toUnicode, map = {};
-    if (tu._map) tu._map.forEach((u, code) => { if (typeof u === 'string' && [...u].length === 1 && !(u in map)) map[u] = code; });
+    const hasW = (code) => !fobj.widths || !!fobj.widths[code] || !!fobj.cMap; // composite fonts list only widths that differ from the default
+    if (tu._map) tu._map.forEach((u, code) => { // a letter can appear under several codes: keep one that has a glyph
+      if (typeof u === 'string' && [...u].length === 1 && (!(u in map) || (!hasW(map[u]) && hasW(code)))) map[u] = code;
+    });
     else if (tu.firstChar !== undefined) { for (let c = tu.firstChar; c <= tu.lastChar; c++) map[String.fromCharCode(c)] = c; }
     else return null;
     let bytes = 1;
@@ -1560,10 +1593,18 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       bytes = cr.findIndex((r) => r && r.length) + 1;
       if (bytes !== 2 || (fobj.cMap.name && !/identity/i.test(fobj.cMap.name))) return null;
     }
-    if (fobj.widths) for (const [u, code] of Object.entries(map)) if (!fobj.widths[code] && u !== ' ') delete map[u]; // subset fonts lack unused glyphs
+    if (fobj.widths && !fobj.cMap) for (const [u, code] of Object.entries(map)) if (!fobj.widths[code] && u !== ' ') delete map[u]; // simple subset fonts lack unused glyphs
     const wd = {}; // glyph widths in thousandths of the font size, for exact line breaks
     if (fobj.widths) for (const [u, code] of Object.entries(map)) { const w = fobj.widths[code]; if (w) wd[u] = w; }
     return Object.keys(map).length ? { loaded, base: fobj.name, bytes, map, wd, dw: fobj.defaultWidth || 500 } : null;
+  }
+  function splitRuns(line, of) { // stretches of text the PDF's font can show, and stretches it cannot
+    const out = [];
+    for (const ch of line) {
+      const orig = of.map[ch] !== undefined, last = out[out.length - 1];
+      if (last && last.orig === orig) last.text += ch; else out.push({ orig, text: ch });
+    }
+    return out;
   }
   function encodeOrig(of, text) {
     let hex = '';
@@ -1614,21 +1655,25 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     }
     return merged;
   }
+  function syncEditBy() { document.querySelectorAll('#editBy button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.m === editBy ? 'true' : 'false')); }
+  document.querySelectorAll('#editBy button').forEach((b) => b.addEventListener('click', (e) => {
+    e.stopPropagation(); editBy = b.dataset.m; syncEditBy(); try { localStorage.setItem('papeles.editBy', editBy); } catch { /* remembered for this visit only */ }
+  }));
   async function setEditing(on) {
     editing = on; disarm();
     document.body.classList.toggle('editing-text', on);
     $('#toolEdit').setAttribute('aria-pressed', on ? 'true' : 'false');
     document.querySelectorAll('.tbox').forEach((b) => b.remove());
-    if (!on) { $('#chip').hidden = true; return; }
+    if (!on) { $('#chip').hidden = true; $('#editBy').hidden = true; return; }
     $('#chipText').textContent = 'Click any text on the page to edit it';
-    $('#chipCancel').textContent = 'Done'; $('#chip').hidden = false;
+    $('#chipCancel').textContent = 'Done'; $('#chip').hidden = false; $('#editBy').hidden = false; syncEditBy();
     let found = 0;
     for (const p of state.pages) { found += (await pageTextItems(p)).length; if (editing) renderTextBoxes(p); }
     if (!found) toast('No editable text found. This PDF may be a scan, which only contains images of text.');
   }
   function renderTextBoxes(p) {
     p.overlay.querySelectorAll('.tbox').forEach((b) => b.remove());
-    const used = new Set(state.fields.filter((f) => f.srcKey).map((f) => f.srcKey));
+    const used = new Set(state.fields.flatMap((f) => f.srcKeys || (f.srcKey ? [f.srcKey] : [])));
     const W = p.vp1.width, H = p.vp1.height;
     for (const it of p.textItems || []) {
       if (used.has(it.key)) continue;
@@ -1637,7 +1682,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       b.style.left = (it.left / W) * 100 + '%'; b.style.top = (pos.vy / H) * 100 + '%';
       b.style.width = (it.width / W) * 100 + '%'; b.style.height = ((it.size * 1.1) / H) * 100 + '%';
       b.addEventListener('pointerdown', (e) => e.stopPropagation());
-      b.addEventListener('click', (e) => { e.stopPropagation(); startEdit(p, it); });
+      b.addEventListener('click', (e) => { e.stopPropagation(); editBy === 'para' ? startParagraphEdit(p, it) : startEdit(p, it); });
       p.overlay.append(b);
     }
   }
@@ -1833,7 +1878,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     const baseH = Math.max(f.box.h, f.h0 || 0), maxH = (baseH + room / Hp) * ch;
     const tol = f.fs * ch * 0.35; // room for descenders under the last line
     for (let i = 0; i < 40 && t.scrollHeight > maxH + tol && f.fs > minFs; i++) { f.fs = Math.max(minFs, f.fs * 0.93); place(f); }
-    f.growBy = f.grow ? Math.max(0, Math.ceil(((t.scrollHeight - tol) / ch - baseH) * Hp)) : 0;
+    f.growBy = f.grow ? Math.max(0, Math.ceil(((t.scrollHeight - (f.box.mid ? 0 : tol)) / ch - baseH) * Hp)) : 0; // lines below need a full line of room
     let tag = f.el.querySelector('.growtag');
     if (f.growBy > 0) {
       if (!tag) { tag = el('span', 'growtag'); f.el.append(tag); }
@@ -1846,40 +1891,119 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     if (!f.box) return text.split('\n');
     const maxW = f.box.w * W, k = (f.fs * state.pages[f.page].vp1.height) / 100, out = [];
     mctx.font = (f.italic ? 'italic ' : '') + (f.bold ? '700 ' : '') + '100px ' + screenFamily(f);
-    const size = f.fs * state.pages[f.page].vp1.height, wd = useOrig(f) && f.ofont.wd && Object.keys(f.ofont.wd).length ? f.ofont.wd : null;
-    const measure = (s) => wd && [...s].every((ch) => wd[ch] || ch === ' ')
-      ? [...s].reduce((a, ch) => a + (wd[ch] || (wd[' '] ?? f.ofont.dw * 0.5)), 0) / 1000 * size // the PDF font's own widths
+    const size = f.fs * state.pages[f.page].vp1.height, wd = f.ofont && !f.ofontOff && f.ofont.wd && Object.keys(f.ofont.wd).length ? f.ofont.wd : null;
+    const measure = (s) => wd
+      ? [...s].reduce((a, ch) => a + (wd[ch] ? (wd[ch] / 1000) * size : f.ofont.map[ch] !== undefined ? ((f.ofont.dw || 500) / 1000) * size : mctx.measureText(ch).width * k), 0) // the PDF font's own widths
       : mctx.measureText(s).width * k;
-    const wide = (s) => measure(s) > maxW * 0.98;
+    const limit = Math.max(maxW * 0.98, (f.w0 || 0) * (f.fs / (f.fs0 || f.fs)) + 1); // never narrower than the original line
+    const wide = (s) => measure(s) > (out.length ? limit : limit - (f.indent || 0)); // the first line starts after the label
     for (const para of text.split('\n')) {
       let line = '';
       for (const w of para.split(/(\s+)/)) {
         if (!w) continue;
-        if (line.trim() && w.trim() && wide(line + w)) { out.push(line.trimEnd()); line = w; }
+        if (line.trim() && w.trim() && wide(line + w)) { out.push(out.length ? line.trim() : line.trimEnd()); line = w; }
         else line += w;
         while (wide(line) && line.length > 1) { // a single word wider than the cell
           let cut = line.length - 1; while (cut > 1 && wide(line.slice(0, cut))) cut--;
           out.push(line.slice(0, cut)); line = line.slice(cut);
         }
       }
-      out.push(line.trimEnd());
+      out.push(out.length ? line.trim() : line.trimEnd());
     }
     return out;
+  }
+  // Paragraph editing: consecutive lines in the same column with the same size and normal spacing become one text box
+  // that re-wraps as you type. A bold label at the start (like "Payment Terms:") stays and the text flows after it.
+  let editBy = (() => { try { return localStorage.getItem('papeles.editBy') || 'para'; } catch { return 'para'; } })();
+  function paragraphOf(p, it, cell) {
+    const W = p.vp1.width, mid = it.base - it.size * 0.4, V = (p.lines && p.lines.V) || [], HL = (p.lines && p.lines.H) || [];
+    const lefts = V.filter((v) => v.x < it.left + 1 && v.y0 <= mid && v.y1 >= mid && v.y1 - v.y0 < p.vp1.height * 0.5).map((v) => v.x);
+    const colL = lefts.length ? Math.max(...lefts) : 0, colR = cell ? it.left + cell.w : W;
+    const inCol = (p.textItems || []).filter((o) => o.left >= colL - 1 && o.left < colR - 2 && Math.abs(o.size - it.size) < it.size * 0.15);
+    const lines = [];
+    for (const o of inCol.slice().sort((a, b) => a.base - b.base || a.left - b.left)) {
+      const L = lines[lines.length - 1];
+      if (L && Math.abs(o.base - L.base) < o.size * 0.3) L.items.push(o); else lines.push({ base: o.base, items: [o] });
+    }
+    for (const L of lines) L.items.sort((a, b) => a.left - b.left);
+    const k = lines.findIndex((L) => L.items.includes(it)); if (k < 0) return null;
+    const labelled = (L) => L.items.length > 1 && L.items[0].fn !== L.items[1].fn && /:\s*$/.test(L.items[0].str);
+    const brk = (a, b) => {
+      const d = b.base - a.base, x = a.items[0].left;
+      return d < it.size * 0.9 || d > it.size * 1.75 || labelled(b) || HL.some((h) => h.y > a.base + 1 && h.y < b.base - it.size * 0.6 && h.x0 < x + 4 && h.x1 > x - 4);
+    };
+    let s0 = k, e0 = k;
+    while (s0 > 0 && !brk(lines[s0 - 1], lines[s0])) s0--;
+    while (e0 < lines.length - 1 && !brk(lines[e0], lines[e0 + 1])) e0++;
+    return lines.slice(s0, e0 + 1);
+  }
+  async function startParagraphEdit(p, it) {
+    try { await pageLines(p); } catch (e) { console.error(e); }
+    const cell = cellFor(p, it), L = paragraphOf(p, it, cell);
+    if (!L || (L.length < 2 && L[0].items.length < 2)) return startEdit(p, it); // a single plain line: same as line mode
+    const W = p.vp1.width, H = p.vp1.height, first = L[0], last = L[L.length - 1];
+    const label = first.items.length > 1 && first.items[0].fn !== first.items[1].fn && /:\s*$/.test(first.items[0].str) ? first.items[0] : null;
+    const body = L.flatMap((l) => l.items.filter((o) => o !== label)), main = body[0], size = main.size;
+    const x0 = Math.min(...L.map((l) => l.items[0].left)), startX = (label ? first.items[1] : first.items[0]).left;
+    const lead = L.length > 1 ? (last.base - first.base) / (L.length - 1) : size * 1.2;
+    let text = '';
+    L.forEach((l, i) => {
+      const parts = l.items.filter((o) => o !== label); let line = '';
+      parts.forEach((o, j) => { if (j && o.left - (parts[j - 1].left + parts[j - 1].width) > size * 0.15 && !/\s$/.test(line)) line += ' '; line += o.str; });
+      line = line.trim(); if (i && text && !/-$/.test(text)) text += ' ';
+      text += line;
+    });
+    text = text.replace(/\s+/g, ' ').trim();
+    const right = Math.max(...L.map((l) => { const o = l.items[l.items.length - 1]; return o.left + o.width; }));
+    const firstRight = Math.max(...first.items.filter((o) => o !== label).map((o) => o.left + o.width));
+    const r1 = { l: startX - 0.6, t: first.base - size * 0.8 - 0.4, w: firstRight - startX + 1.2, h: size * 1.05 + 0.8 };
+    const r2 = L.length > 1 ? { l: x0 - 0.6, t: L[1].base - size * 0.8 - 0.4, w: right - x0 + 1.2, h: last.base - L[1].base + size * 1.05 + 0.8 } : null;
+    const c1 = sampleColors(p, r1);
+    const f = {
+      id: ++uid, page: p.index, type: 'text', text, para: true, indent: Math.max(0, startX - x0), lh: lead / size, w0: right - x0, fs: size / H, x: x0 / W, y: 0,
+      font: main.font, bold: main.bold, italic: main.italic, fname: main.fname, color: c1.ink, srcKey: main.key, srcKeys: body.map((o) => o.key), ofont: main.ofont,
+      cover: { x: r1.l / W, y: r1.t / H, w: r1.w / W, h: r1.h / H, color: c1.bg },
+    };
+    if (r2) { const c2 = sampleColors(p, r2); f.cover2 = { x: r2.l / W, y: r2.t / H, w: r2.w / W, h: r2.h / H, color: c2.bg }; }
+    f.bl = baselineRatio(f); f.y = (first.base - f.bl * size) / H;
+    const colW = Math.max((cell ? it.left + cell.w : W - 36) - x0, right - x0 + 2), paraH = last.base - first.base + size * f.lh;
+    const floor = cell && cell.line != null ? cell.line : Infinity;
+    const below = (p.textItems || []).filter((o) => !body.includes(o) && o !== label && o.base > last.base + size * 0.5 && o.base < floor && o.left < x0 + colW - 2 && o.left + o.width > x0 + 2);
+    if (below.length && !p.rotate) { // more text under the paragraph in this column: grow from just under its last line
+      const nextTop = Math.min(...below.map((o) => o.base - o.size * 0.8)), gapMid = (last.base + size * 0.25 + nextTop) / 2;
+      f.box = { w: colW / W, h: paraH / H, bottom: (gapMid + 1.8) / H, mid: true }; f.grow = true;
+    } else if (cell) {
+      f.box = { w: colW / W, h: cell.h ? Math.max(cell.h + (it.base - first.base), paraH) / H : null, bottom: cell.line != null ? cell.line / H : null };
+      f.grow = !!(f.box.h && f.box.bottom != null && !p.rotate);
+    } else f.box = { w: colW / W, h: null, bottom: null };
+    f.fs0 = f.fs;
+    p.freeBelow = pageLayout(p).free;
+    addField(f); renderTextBoxes(p); focusText(f, false);
   }
   async function startEdit(p, it) {
     try { await pageLines(p); } catch (e) { console.error(e); } // without borders the text still wraps at the page margin
     const W = p.vp1.width, H = p.vp1.height, pad = Math.max(0.6, it.size * 0.08);
-    const box = { l: it.left - pad, t: it.base - it.size * 0.9 - pad, w: it.width + pad * 2, h: it.size * 1.15 + pad * 2 };
+    const box = { l: it.left - 0.6, t: it.base - it.size * 0.8 - 0.4, w: it.width + 1.2, h: it.size * 1.05 + 0.8 }; // ascenders to descenders, so neighbours and borders stay visible
     const { bg, ink } = sampleColors(p, box);
     const f = {
-      id: ++uid, page: p.index, type: 'text', text: it.str, fs: it.size / H, x: it.left / W, y: (it.base - it.size) / H,
+      id: ++uid, page: p.index, type: 'text', text: it.str, w0: it.width, fs: it.size / H, x: it.left / W, y: (it.base - it.size) / H,
       font: it.font, bold: it.bold, italic: it.italic, fname: it.fname, color: ink, srcKey: it.key, ofont: it.ofont,
       cover: { x: box.l / W, y: box.t / H, w: box.w / W, h: box.h / H, color: bg },
     };
+    f.bl = baselineRatio(f); f.y = (it.base - f.bl * it.size) / H; // the on-screen baseline lands on the PDF's
     const cell = cellFor(p, it);
     if (cell) {
-      f.box = { w: cell.w / W, h: cell.h ? cell.h / H : null, bottom: cell.line != null ? cell.line / H : null }; f.fs0 = f.fs;
+      f.box = { w: Math.max(cell.w, it.width + 2) / W, h: cell.h ? cell.h / H : null, bottom: cell.line != null ? cell.line / H : null }; f.fs0 = f.fs;
       f.grow = !!(f.box.h && f.box.bottom != null && !p.rotate);
+    }
+    { // more lines below it in the same column (rest of the paragraph): grow from just under this line, so they move down too
+      const x1 = it.left + (cell ? cell.w : W - it.left), floor = cell && cell.line != null ? cell.line : Infinity;
+      const next = (p.textItems || []).filter((o) => o !== it && o.base > it.base + it.size * 0.5 && o.base < floor && o.left < x1 - 2 && o.left + o.width > it.left + 2);
+      if (next.length && !p.rotate) {
+        const nextTop = Math.min(...next.map((o) => o.base - o.size * 0.8)), gapMid = (it.base + it.size * 0.25 + nextTop) / 2;
+        f.box = { w: Math.max(cell ? cell.w : W - it.left - 36, it.width + 2) / W, h: (it.size * 1.2) / H, bottom: (gapMid + 1.8) / H, mid: true }; // the slice sits in the gap between the lines
+        f.fs0 = f.fs; f.grow = true;
+      }
     }
     p.freeBelow = pageLayout(p).free; // empty space between the body and the footer
     addField(f); renderTextBoxes(p); focusText(f, true); // whole line selected: typing replaces it
@@ -1891,7 +2015,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
 
   /* ---------- formatting toolbar and the tools panel toggle ---------- */
   // The PDF's own font is used only when it has every letter typed; otherwise the line uses a standard font, on screen and in the PDF.
-  const useOrig = (f) => !!f.ofont && !(f.text || '').split('\n').some((l) => encodeOrig(f.ofont, l) === null);
+  const useOrig = (f) => !!f.ofont; // missing letters fall back letter by letter, so the line keeps the PDF's font
   // On screen, edited text uses the installed font that matches the PDF's font (with its bold or italic), because
   // the PDF's embedded copy usually cannot be shown by the browser. The saved PDF still uses the embedded font.
   const FAMILY_ALIASES = [
@@ -1901,19 +2025,100 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     [/verdana/i, 'Verdana'], [/tahoma/i, 'Tahoma'], [/segoe/i, '"Segoe UI"'], [/century ?gothic/i, '"Century Gothic"'], [/century/i, '"Century Schoolbook", Century'],
     [/courier/i, '"Courier New", Courier'], [/bookman/i, '"Bookman Old Style"'], [/trebuchet/i, '"Trebuchet MS"'], [/aptos/i, 'Aptos'], [/roboto/i, 'Roboto'],
   ];
+  // Google Fonts (served by Fontsource on jsDelivr): the same file shows the text on screen and is embedded in the PDF.
+  const GFONTS = [
+    ['Sans serif', 'sans', ['Arimo|arimo', 'Carlito|carlito', 'Roboto|roboto', 'Open Sans|open-sans', 'Lato|lato', 'Montserrat|montserrat', 'Poppins|poppins',
+      'Inter|inter', 'Source Sans 3|source-sans-3', 'Noto Sans|noto-sans', 'Nunito|nunito', 'Nunito Sans|nunito-sans', 'Raleway|raleway', 'Work Sans|work-sans',
+      'Rubik|rubik', 'Mulish|mulish', 'PT Sans|pt-sans', 'Fira Sans|fira-sans', 'Ubuntu|ubuntu', 'Barlow|barlow', 'Archivo|archivo', 'Karla|karla',
+      'DM Sans|dm-sans', 'Manrope|manrope', 'IBM Plex Sans|ibm-plex-sans', 'Josefin Sans|josefin-sans', 'Quicksand|quicksand', 'Cabin|cabin',
+      'Titillium Web|titillium-web', 'Oswald|oswald', 'Hind|hind', 'Heebo|heebo', 'Libre Franklin|libre-franklin', 'Public Sans|public-sans',
+      'Outfit|outfit', 'Plus Jakarta Sans|plus-jakarta-sans', 'Lexend|lexend', 'Figtree|figtree', 'Asap|asap', 'Exo 2|exo-2']],
+    ['Serif', 'serif', ['Tinos|tinos', 'Caladea|caladea', 'Merriweather|merriweather', 'Playfair Display|playfair-display', 'Lora|lora', 'PT Serif|pt-serif',
+      'Libre Baskerville|libre-baskerville', 'Source Serif 4|source-serif-4', 'EB Garamond|eb-garamond', 'Crimson Text|crimson-text', 'Noto Serif|noto-serif',
+      'Roboto Slab|roboto-slab', 'Cormorant Garamond|cormorant-garamond', 'Bitter|bitter', 'Domine|domine', 'Spectral|spectral', 'Zilla Slab|zilla-slab',
+      'Alegreya|alegreya', 'Cardo|cardo', 'Old Standard TT|old-standard-tt', 'Gelasio|gelasio', 'Literata|literata', 'Frank Ruhl Libre|frank-ruhl-libre', 'Arvo|arvo']],
+    ['Monospace', 'mono', ['Cousine|cousine', 'Roboto Mono|roboto-mono', 'Source Code Pro|source-code-pro', 'IBM Plex Mono|ibm-plex-mono',
+      'JetBrains Mono|jetbrains-mono', 'Fira Code|fira-code', 'Inconsolata|inconsolata', 'Space Mono|space-mono', 'Courier Prime|courier-prime']],
+    ['Display', 'sans', ['Bebas Neue|bebas-neue', 'Anton|anton', 'Abril Fatface|abril-fatface', 'Archivo Black|archivo-black', 'Alfa Slab One|alfa-slab-one',
+      'Righteous|righteous', 'Comfortaa|comfortaa', 'Lobster|lobster', 'Fredoka|fredoka', 'Bungee|bungee']],
+    ['Handwriting', 'sans', ['Caveat|caveat', 'Dancing Script|dancing-script', 'Pacifico|pacifico', 'Great Vibes|great-vibes', 'Satisfy|satisfy',
+      'Permanent Marker|permanent-marker', 'Shadows Into Light|shadows-into-light', 'Indie Flower|indie-flower', 'Kalam|kalam', 'Patrick Hand|patrick-hand',
+      'Sacramento|sacramento', 'Allura|allura', 'Homemade Apple|homemade-apple', 'Mrs Saint Delafield|mrs-saint-delafield']],
+  ].map(([group, cat, list]) => [group, cat, list.map((x) => { const [name, id] = x.split('|'); return { name, id, cat }; })]);
+  const GF = Object.fromEntries(GFONTS.flatMap(([, , list]) => list.map((g) => [g.id, g])));
+  const gfFiles = {}; // "id|700|italic" -> Promise<ArrayBuffer>
+  const gfFamily = (id) => 'GF ' + id;
+  function gfBytes(id, bold, italic) { // the closest file that exists: falls back to regular weight and upright style
+    const tries = [[bold ? 700 : 400, italic], [bold ? 700 : 400, false], [400, italic], [400, false]];
+    const key = id + '|' + tries[0].join('|');
+    if (!gfFiles[key]) gfFiles[key] = (async () => {
+      for (const [w, it] of tries) {
+        const r = await fetch('https://cdn.jsdelivr.net/npm/@fontsource/' + id + '@5/files/' + id + '-latin-' + w + '-' + (it ? 'italic' : 'normal') + '.woff').catch(() => null);
+        if (r && r.ok) return r.arrayBuffer();
+      }
+      throw new Error('The font ' + (GF[id] ? GF[id].name : id) + ' could not be downloaded. Check your connection.');
+    })();
+    return gfFiles[key];
+  }
+  const gfLoaded = {};
+  async function ensureGFont(f) { // registers the face for the screen, then refits the text
+    if (!f.gfont || !GF[f.gfont]) return;
+    const key = f.gfont + (f.bold ? 'b' : '') + (f.italic ? 'i' : '');
+    if (!gfLoaded[key]) gfLoaded[key] = gfBytes(f.gfont, f.bold, f.italic).then((buf) => {
+      const face = new FontFace(gfFamily(f.gfont), buf.slice(0), { weight: f.bold ? '700' : '400', style: f.italic ? 'italic' : 'normal' });
+      document.fonts.add(face); return face.load();
+    });
+    try { await gfLoaded[key]; } catch (e) { toast(e.message); return; }
+    for (const k of Object.keys(blCache)) delete blCache[k];
+    if (f.el) { styleText(f); place(f); fitText(f); }
+  }
+  let fontkitP = null;
+  function loadFontkit() {
+    if (window.fontkit) return Promise.resolve(window.fontkit);
+    return fontkitP || (fontkitP = new Promise((res, rej) => {
+      const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js';
+      sc.onload = () => res(window.fontkit); sc.onerror = () => { fontkitP = null; rej(new Error('The font tools could not load. Check your connection.')); };
+      document.head.append(sc);
+    }));
+  }
   function screenFamily(f) {
+    if (f.gfont && GF[f.gfont]) return '"' + gfFamily(f.gfont) + '", ' + FONT_CSS[f.font || 'sans'];
     const original = !f.ofontOff && (f.ofont || f.fname); // still in the PDF's font (not switched in the toolbar)
     const hit = original && FAMILY_ALIASES.find(([re]) => re.test((f.ofont && f.ofont.base) || f.fname || ''));
     return (hit ? hit[1] + ', ' : '') + FONT_CSS[f.font || 'sans'];
+  }
+  const blCache = {};
+  function baselineRatio(f) { // CSS puts the baseline at half-leading + ascent; the PDF needs the same spot
+    const lh = f.lh || 1.2, key = lh + (f.bold ? 'b' : '') + (f.italic ? 'i' : '') + screenFamily(f);
+    if (blCache[key] != null) return blCache[key];
+    mctx.font = (f.italic ? 'italic ' : '') + (f.bold ? '700 ' : '') + '100px ' + screenFamily(f);
+    const m = mctx.measureText('Hg'), A = m.fontBoundingBoxAscent, D = m.fontBoundingBoxDescent;
+    return (blCache[key] = A && D ? (lh - (A + D) / 100) / 2 + A / 100 : 1.0);
+  }
+  // Table borders that cross a cover patch are drawn back on top of it on screen (the saved PDF redraws the real ones).
+  function coverLines(f, ck = 'cover', ek = 'coverEl') {
+    const P = state.pages[f.page], L = P && P.lines, c = f[ck]; if (!L || !f[ek]) return;
+    const W = P.vp1.width, H = P.vp1.height, x0 = c.x * W, x1 = (c.x + c.w) * W, y0 = c.y * H, y1 = (c.y + c.h) * H, t = 0.75;
+    const add = (l, tp, w, h) => { const d = el('i', 'cline'); Object.assign(d.style, { left: ((l - x0) / (x1 - x0)) * 100 + '%', top: ((tp - y0) / (y1 - y0)) * 100 + '%', width: (w / (x1 - x0)) * 100 + '%', height: (h / (y1 - y0)) * 100 + '%' }); f[ek].append(d); };
+    const cutV = f.grow && f.box && f.box.bottom != null ? f.box.bottom * H - 3.2 : Infinity; // borders from the growth point down move with the row
+    for (const h of L.H) if (h.y > y0 - t && h.y < Math.min(y1 + t, cutV) && h.x1 > x0 && h.x0 < x1 && h.x1 - h.x0 < W * 0.97) { const l = Math.max(x0, h.x0); add(l, h.y - t / 2, Math.min(x1, h.x1) - l, t); }
+    for (const v of L.V) if (v.x > x0 - t && v.x < x1 + t && v.y1 > y0 && v.y0 < y1 && v.y1 - v.y0 < H * 0.5) { const tp = Math.max(y0, v.y0); add(v.x - t / 2, tp, t, Math.min(y1, v.y1) - tp); }
   }
   function styleText(f) {
     const t = f.el && f.el.querySelector('.txt'); if (!t) return;
     t.style.fontFamily = screenFamily(f);
     t.style.fontWeight = f.bold ? '700' : '';
     t.style.fontStyle = f.italic ? 'italic' : '';
+    t.style.lineHeight = String(f.lh || 1.2);
+    t.style.textIndent = f.indent && f.box ? (f.indent / (f.box.w * state.pages[f.page].vp1.width)) * 100 + '%' : ''; // room for a label kept on the first line
     t.style.color = f.color || '';
   }
   const fbar = $('#fmtbar');
+  for (const [group, , list] of GFONTS) { // Google Fonts groups in the font menu
+    const og = document.createElement('optgroup'); og.label = 'Google Fonts: ' + group;
+    for (const g of list) og.append(new Option(g.name, 'g:' + g.id));
+    $('#fFont').append(og);
+  }
   const ptOf = (f) => Math.round(f.fs * state.pages[f.page].vp1.height * 10) / 10;
   function updateFmtBar() {
     const f = state.selected;
@@ -1923,7 +2128,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     if (!isText) return;
     const orig = !!f.ofont, fo = $('#fFont');
     fo.querySelector('[value="orig"]').hidden = !(f.ofont || f.ofontOff);
-    fo.value = orig ? 'orig' : (f.font || 'sans');
+    fo.value = orig ? 'orig' : f.gfont ? 'g:' + f.gfont : (f.font || 'sans');
     $('#fSize').value = ptOf(f);
     for (const [id, on] of [['#fBold', f.bold], ['#fItalic', f.italic]]) {
       const b = $(id); b.disabled = orig; b.setAttribute('aria-pressed', on && !orig ? 'true' : 'false');
@@ -1940,15 +2145,20 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   fbar.addEventListener('pointerdown', (e) => { if (e.target.closest('button')) e.preventDefault(); }); // keep the caret in the text box
   $('#fFont').addEventListener('change', (e) => fmt((f) => {
     const v = e.target.value;
-    if (v === 'orig') { if (f.ofontOff) { f.ofont = f.ofontOff; f.ofontOff = null; } }
-    else { if (f.ofont) { f.ofontOff = f.ofont; f.ofont = null; } f.font = v; }
+    const H0 = state.pages[f.page].vp1.height, base = f.y * H0 + (f.bl || 1) * f.fs * H0;
+    if (v === 'orig') { if (f.ofontOff) { f.ofont = f.ofontOff; f.ofontOff = null; } f.gfont = null; }
+    else if (v.startsWith('g:')) { if (f.ofont) { f.ofontOff = f.ofont; f.ofont = null; } f.gfont = v.slice(2); f.font = GF[f.gfont].cat; }
+    else { if (f.ofont) { f.ofontOff = f.ofont; f.ofont = null; } f.font = v; f.gfont = null; }
+    if (f.bl) { f.bl = baselineRatio(f); f.y = (base - f.bl * f.fs * H0) / H0; }
   }));
   $('#fSmaller').addEventListener('click', () => fmt((f) => setPt(f, Math.round(ptOf(f)) - 1)));
   $('#fBigger').addEventListener('click', () => fmt((f) => setPt(f, Math.round(ptOf(f)) + 1)));
   $('#fSize').addEventListener('change', (e) => fmt((f) => setPt(f, +e.target.value || ptOf(f))));
   $('#fFit').addEventListener('change', (e) => fmt((f) => { f.grow = e.target.value === 'grow'; }));
   $('#fBold').addEventListener('click', () => fmt((f) => { f.bold = !f.bold; }));
+  $('#fFont').addEventListener('change', () => { if (state.selected) ensureGFont(state.selected); });
   $('#fItalic').addEventListener('click', () => fmt((f) => { f.italic = !f.italic; }));
+  for (const id of ['#fBold', '#fItalic']) $(id).addEventListener('click', () => { if (state.selected) ensureGFont(state.selected); });
   document.querySelectorAll('#fmtbar [data-c]').forEach((b) => b.addEventListener('click', () => fmt((f) => { f.color = b.dataset.c; })));
   $('#fColor').addEventListener('input', (e) => { const f = state.selected; if (f && f.type === 'text') { f.color = e.target.value; styleText(f); } });
   $('#fColor').addEventListener('change', () => { commit(); });
@@ -2545,7 +2755,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   }
   const isTyping = (el) => el && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT');
   function duplicateField(src) {
-    const { cover, coverEl, srcKey, ...rest } = src;
+    const { cover, coverEl, cover2, coverEl2, srcKey, srcKeys, ...rest } = src;
     const f = { ...rest, id: ++uid, el: null, x: clamp(src.x + 0.02, 0, 0.95), y: clamp(src.y + 0.02, 0, 0.95) };
     addField(f); toast('Pasted a copy. Drag it into place.');
   }
@@ -2553,7 +2763,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     if ($('#dlg').open || view !== 'sign' || isTyping(document.activeElement) || getSelection().toString()) return;
     const f = state.selected; if (!f) return;
     e.preventDefault();
-    const { el, coverEl, ...data } = f; state.clip = data;
+    const { el, coverEl, coverEl2, ...data } = f; state.clip = data;
     e.clipboardData.setData('text/plain', f.type === 'text' ? f.text : CLIP_MARK);
     toast('Copied. Press ' + (navigator.platform.includes('Mac') ? 'Cmd' : 'Ctrl') + '+V to paste a copy.');
   });
