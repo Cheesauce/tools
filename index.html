@@ -148,14 +148,22 @@ button, input, select { font: inherit; color: inherit; }
 
 .viewer { position: relative; overflow: auto; min-width: 0; }
 .pages {
-  max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px;
+  max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 52px;
   padding-block: 24px 64px;
   padding-left: max(16px, env(safe-area-inset-left, 0px));
   padding-right: max(16px, env(safe-area-inset-right, 0px));
 }
 .page { position: relative; width: 100%; background: var(--paper); box-shadow: var(--shadow); border-radius: 2px; }
 .page canvas { display: block; width: 100%; height: 100%; border-radius: 2px; }
-.page .num { position: absolute; right: 0; bottom: -20px; font: 500 11px var(--font-mono); color: var(--muted); }
+.page canvas.live { position: absolute; inset: 0; }
+.flowmark { position: absolute; left: 3%; right: 3%; border-top: 2px dashed #b52a2d; pointer-events: none; }
+.flowmark span { position: absolute; right: 0; top: 3px; padding: 2px 8px; border-radius: 999px; background: #b52a2d; color: #fff; font: 700 11px var(--font-body); white-space: nowrap; }
+.field.flowed { opacity: .35; }
+.page .pagebar { position: absolute; left: 0; right: 0; bottom: -34px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.page .pagebar .pnum { margin-right: auto; font: 500 11.5px var(--font-mono); color: var(--muted); }
+.page .pagebar button { height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink); font: 700 12px var(--font-body); cursor: pointer; }
+.page .pagebar button:hover { border-color: var(--accent); color: var(--accent); }
+.page .pagebar button.confirm { background: var(--danger); border-color: var(--danger); color: #fff; }
 .overlay { position: absolute; inset: 0; }
 body.placing .overlay { cursor: crosshair; }
 body.placing .page { outline: 1px dashed var(--accent); outline-offset: 4px; }
@@ -668,8 +676,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   }
 
   /* ---------- rendering ---------- */
-  async function openPdf(bytes, name) {
-    state.fields = []; state.pages = []; state.selected = null; resetHistory(); clearFind(); if (editing) setEditing(false); disarm();
+  async function openPdf(bytes, name, keepHistory) {
+    state.fields = []; state.pages = []; state.selected = null; if (!keepHistory) resetHistory(); clearFind(); state.flow = null; if (editing) setEditing(false); disarm();
     pagesEl.innerHTML = '<div class="loading">Opening ' + name.replace(/[<>&]/g, '') + '</div>';
     let doc;
     try {
@@ -689,9 +697,13 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       wrap.style.aspectRatio = vp1.width + ' / ' + vp1.height;
       const canvas = document.createElement('canvas');
       const overlay = document.createElement('div'); overlay.className = 'overlay'; overlay.dataset.page = i - 1;
-      const num = document.createElement('div'); num.className = 'num'; num.textContent = i + ' / ' + doc.numPages;
-      wrap.append(canvas, overlay, num); pagesEl.append(wrap);
-      const p = { index: i - 1, vp1, rotate: vp1.rotation, wrap, overlay };
+      const num = el('div', 'pagebar');
+      num.innerHTML = '<span class="pnum"></span><button type="button" data-op="blank">+ Blank page after</button><button type="button" data-op="dup">Duplicate</button><button type="button" data-op="del">Delete</button>';
+      num.querySelector('.pnum').textContent = 'Page ' + i + ' of ' + doc.numPages;
+      num.querySelectorAll('button').forEach((b) => b.addEventListener('click', () => pageOp(b.dataset.op, i - 1, b)));
+      const liveCv = document.createElement('canvas'); liveCv.className = 'live'; liveCv.hidden = true;
+      wrap.append(canvas, liveCv, overlay, num); pagesEl.append(wrap);
+      const p = { index: i - 1, vp1, rotate: vp1.rotation, wrap, overlay, liveCv };
       state.pages.push(p); items.push({ page, canvas, p });
       resizeObs.observe(overlay);
       overlay.addEventListener('pointerdown', onOverlayDown);
@@ -702,6 +714,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       const vp = page.getViewport({ scale: targetW / p.vp1.width });
       canvas.width = Math.round(vp.width); canvas.height = Math.round(vp.height);
       await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      if (state.flow) queueRelayout(); // the live view copies from this page, so redraw it now that the page is ready
     }
     return true;
   }
@@ -775,13 +788,62 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     for (const d of JSON.parse(s)) { state.fields.push(d); mountField(d); }
     hist.last = s;
     if (editing) state.pages.forEach(renderTextBoxes);
+    queueRelayout();
   }
-  function undo() { if (!hist.past.length) { toast('Nothing to undo.'); return; } hist.future.push(hist.last); restore(hist.past.pop()); }
-  function redo() { if (!hist.future.length) { toast('Nothing to redo.'); return; } hist.past.push(hist.last); restore(hist.future.pop()); }
+  let typingTimer = 0;
+  async function undo() {
+    clearTimeout(typingTimer); commit();
+    if (!hist.past.length) { toast('Nothing to undo.'); return; }
+    const prev = hist.past.pop();
+    if (typeof prev === 'object') { hist.future.push({ bytes: state.bytes, fields: hist.last }); await reopen(prev.bytes, prev.fields); toast('Page change undone.'); }
+    else { hist.future.push(hist.last); restore(prev); }
+  }
+  async function redo() {
+    if (!hist.future.length) { toast('Nothing to redo.'); return; }
+    const next = hist.future.pop();
+    if (typeof next === 'object') { hist.past.push({ bytes: state.bytes, fields: hist.last }); await reopen(next.bytes, next.fields); }
+    else { hist.past.push(hist.last); restore(next); }
+  }
+  // Insert a blank page, duplicate a page (with its edits), or delete one. The document is rebuilt and reopened;
+  // placed items keep their pages, and Ctrl/Cmd+Z brings the previous document back.
+  async function reopen(bytes, fieldsJson) {
+    const top = viewer.scrollTop;
+    await openPdf(bytes, state.name, true);
+    for (const d of JSON.parse(fieldsJson)) { state.fields.push(d); mountField(d); }
+    hist.last = fieldsJson; viewer.scrollTop = top; queueRelayout();
+  }
+  async function pageOp(op, i, btn) {
+    if (!state.bytes) return;
+    if (op === 'del') {
+      if (state.pages.length < 2) { toast('A PDF needs at least one page.'); return; }
+      if (!btn.classList.contains('confirm')) { // ask once on the button itself
+        btn.classList.add('confirm'); btn.textContent = 'Click to delete page ' + (i + 1);
+        setTimeout(() => { btn.classList.remove('confirm'); btn.textContent = 'Delete'; }, 3000); return;
+      }
+    }
+    clearTimeout(typingTimer); commit();
+    const before = { bytes: state.bytes, fields: hist.last };
+    const pdf = await PDFLib.PDFDocument.load(state.bytes, { ignoreEncryption: true });
+    if (op === 'blank') { const { width, height } = pdf.getPage(i).getSize(); pdf.insertPage(i + 1, [width, height]); }
+    else if (op === 'dup') { const [cp] = await pdf.copyPages(pdf, [i]); pdf.insertPage(i + 1, cp); }
+    else pdf.removePage(i);
+    const bytes = new Uint8Array(await pdf.save());
+    const repage = (f, n) => { f.page = n; if (f.srcKey) f.srcKey = n + ':' + f.srcKey.split(':')[1]; return f; };
+    const fields = JSON.parse(hist.last).flatMap((f) => {
+      if (op === 'del') return f.page === i ? [] : [f.page > i ? repage(f, f.page - 1) : f];
+      const out = [f.page > i ? repage(f, f.page + 1) : f];
+      if (op === 'dup' && f.page === i) out.push(repage({ ...JSON.parse(JSON.stringify(f)), id: ++uid }, i + 1)); // the copy keeps this page's edits
+      return out;
+    });
+    await reopen(bytes, JSON.stringify(fields));
+    hist.past.push(before); hist.future = [];
+    toast(op === 'blank' ? 'Blank page added after page ' + (i + 1) + '.' : op === 'dup' ? 'Page ' + (i + 1) + ' duplicated.' : 'Page ' + (i + 1) + ' deleted. Press Ctrl/Cmd+Z to undo.');
+  }
   function removeField(f) {
     state.fields = state.fields.filter((x) => x !== f); f.el.remove(); if (f.coverEl) f.coverEl.remove(); if (state.selected === f) state.selected = null;
     updateFmtBar();
     if (f.srcKey && editing) renderTextBoxes(state.pages[f.page]);
+    queueRelayout();
     commit();
   }
   function select(f) {
@@ -790,7 +852,17 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     updateFmtBar();
   }
   function place(f) {
-    f.el.style.left = f.x * 100 + '%'; f.el.style.top = f.y * 100 + '%';
+    const P = state.pages[f.page], H0 = P ? P.vp1.height : 1;
+    const pos = state.flow && P ? flowPos(state.flow, f.page, f.y * H0) : { page: f.page, vy: f.y * H0 };
+    const onExtra = pos.page >= state.pages.length, target = onExtra ? P : state.pages[pos.page];
+    f.el.classList.toggle('flowed', onExtra); // it lands on a page added at the end of the saved PDF
+    if (target && f.el.parentElement !== target.overlay) target.overlay.append(f.el); // it moved to another page
+    const vy = onExtra ? f.y * H0 : pos.vy;
+    f.el.style.left = f.x * 100 + '%'; f.el.style.top = (vy / H0) * 100 + '%';
+    if (f.coverEl && f.cover) {
+      if (target && f.coverEl.parentElement !== target.overlay) target.overlay.append(f.coverEl);
+      f.coverEl.style.top = (f.cover.y + (vy - f.y * H0) / H0) * 100 + '%';
+    }
     if (f.type === 'image' || f.type === 'cb') f.el.style.width = f.w * 100 + '%';
     else if (f.type === 'input') { f.el.style.width = f.w * 100 + '%'; f.el.style.height = f.h * 100 + '%'; }
     else f.el.querySelector('.txt').style.fontSize = 'calc(var(--ph) * ' + f.fs + ')';
@@ -817,7 +889,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       const t = document.createElement('span'); t.className = 'txt'; t.textContent = f.text;
       t.setAttribute('contenteditable', 'true'); t.spellcheck = false;
       t.addEventListener('input', () => {
-        f.text = t.innerText.replace(/\n$/, ''); fitText(f); if (f.box && state.selected === f) updateFmtBar(); // show the fitted size
+        f.text = t.innerText.replace(/\n$/, ''); styleText(f); fitText(f);
+        clearTimeout(typingTimer); typingTimer = setTimeout(commit, 700); // a pause in typing is one undo step if (f.box && state.selected === f) updateFmtBar(); // show the fitted size
         if (f.ofont && !f.warned && f.text.split('\n').some((l) => encodeOrig(f.ofont, l) === null)) {
           f.warned = true; toast('A character you typed is not in this PDF\'s font, so this line will use a similar standard font.');
         }
@@ -1218,70 +1291,38 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     }
     const form = pdf.getForm();
     const uniq = (prefix) => { let i = 1, n; do { n = prefix + '_' + i++; } while (form.getFieldMaybe(n)); return n; };
-    const cuts = {}; // page -> [{ v: border y in viewport units, d: points to add }]
-    for (const f of state.fields) if (f.grow && f.growBy > 0.5 && f.box && f.box.bottom != null) (cuts[f.page] = cuts[f.page] || []).push({ v: f.box.bottom * state.pages[f.page].vp1.height, d: f.growBy });
-    const inserted = [], flows = {}; // pages that got a continuation page, and what moved there
-    for (const [pi, list] of Object.entries(cuts).sort((x, y) => y[0] - x[0])) { // last page first keeps indexes valid
-      list.sort((a, b) => a.v - b.v);
-      const P = state.pages[pi], L = pageLayout(P), page = pages[pi], mb = page.getMediaBox();
-      const pdfY = (v) => P.vp1.convertToPdfPoint(0, v)[1];
-      const src = pageSource(pdf, page);
-      const piece = async (keep, b0, b1) => pdf.embedPage(bandPage(pdf, src, keep), { left: mb.x, bottom: b0, right: mb.x + mb.width, top: b1 });
-      const D = list.reduce((acc, c) => acc + c.d, 0), Fp = pdfY(L.F);
-      let S = null; // split line: rows below it move to a new page
-      if (L.maxBody + D > L.F - 6) {
-        const lastV = list[list.length - 1].v, fits = (y) => y >= lastV - 1 && y + D <= L.F - 6;
-        const between = L.gaps.filter(fits), rows = L.breaks.filter(fits); // whole blocks first, then row borders
-        S = between.length ? Math.max(...between) : rows.length ? Math.max(...rows) : lastV;
+    const grows = state.fields.some((f) => f.grow && f.growBy > 0.5);
+    let flow = null;
+    if (grows) { for (const p of state.pages) await ensureLayout(p); flow = computeFlow(); }
+    if (flow) {
+      const pdfY = (P, v) => P.vp1.convertToPdfPoint(0, v)[1], N = pages.length;
+      const used = new Set(); flow.pages.forEach((ops) => ops && ops.forEach((o) => used.add(o.src))); flow.extra.forEach((ops) => ops.forEach((o) => used.add(o.src)));
+      const srcs = {}; for (const i of used) srcs[i] = pageSource(pdf, pages[i]); // read every page before any is redrawn
+      const embed = (o) => {
+        const P = state.pages[o.src], mb = pages[o.src].getMediaBox(), y0 = pdfY(P, o.s0), y1 = pdfY(P, o.s1), yk = pdfY(P, o.keepTo ?? o.s1);
+        return pdf.embedPage(bandPage(pdf, srcs[o.src], o.slice ? () => false : (ty) => ty <= y0 + 0.5 && ty > yk + 0.5), { left: mb.x, bottom: y1, right: mb.x + mb.width, top: y0 });
+      };
+      const jobs = [];
+      for (let i = 0; i < N; i++) if (flow.pages[i]) jobs.push({ page: pages[i], P: state.pages[i], ops: flow.pages[i] });
+      for (const ops of flow.extra) {
+        const last = pages[N - 1], np = bandPage(pdf, srcs[N - 1] || pageSource(pdf, last), null);
+        np.node.set(PDFLib.PDFName.of('Contents'), pdf.context.obj([])); np.node.set(PDFLib.PDFName.of('Resources'), pdf.context.obj({}));
+        pdf.addPage(np); jobs.push({ page: np, P: state.pages[N - 1], ops });
       }
-      const draws = []; // cut every piece from copies first, then redraw the page
-      let top = mb.y + mb.height, shift = 0, prevS = Infinity; const g = 1.4, sh = 0.8; // slice just above each row's bottom border
-      for (const c of list) {
-        const y = pdfY(c.v), sBot = y + g, sTop = sBot + sh;
-        if (sTop >= top) continue;
-        const upper = prevS;
-        draws.push([await piece((ty) => ty >= sBot && ty < upper, sTop, top), { x: mb.x, y: sTop - shift }]);
-        draws.push([await piece(() => false, sBot, sTop), { x: mb.x, y: sBot - shift - c.d, yScale: (sh + c.d) / sh }]); // stretches the cell's side borders
-        shift += c.d; top = sBot; prevS = sBot;
+      for (const j of jobs) j.embeds = await Promise.all(j.ops.map(embed));
+      for (const j of jobs) {
+        if (j.page.node.Contents()) j.page.node.set(PDFLib.PDFName.of('Contents'), pdf.context.obj([]));
+        const mb = j.page.getMediaBox();
+        j.ops.forEach((o, k) => {
+          const h = o.s1 - o.s0, dh = o.dh ?? h; if (h <= 0.01) return;
+          j.page.drawPage(j.embeds[k], { x: mb.x, y: pdfY(j.P, o.d + dh), yScale: dh / h });
+        });
       }
-      const last = prevS, low = S != null ? pdfY(S) : Fp; // body that stays on this page ends at the split or the footer
-      if (low < top) draws.push([await piece((ty) => ty >= low && ty < last, low, top), { x: mb.x, y: low - shift }]);
-      draws.push([await piece((ty) => ty < Fp, mb.y, Fp), { x: mb.x, y: mb.y }]); // the footer stays in place
-      let extra = null;
-      if (S != null && low > Fp) { // continuation page: same header and footer, then the rows that moved
-        const Hp = pdfY(L.Hb), np = bandPage(pdf, src, null);
-        const at = pdfY(L.Hb + 14) - (low - Fp);
-        extra = { np, draws: [
-          [await piece((ty) => ty >= Hp, Hp, mb.y + mb.height), { x: mb.x, y: Hp }],
-          [await piece((ty) => ty < Fp, mb.y, Fp), { x: mb.x, y: mb.y }],
-          [await piece((ty) => ty >= Fp && ty < low, Fp, low), { x: mb.x, y: at }],
-        ] };
-        flows[pi] = { S, F: L.F, to: L.Hb + 14 };
-      }
-      page.node.set(PDFLib.PDFName.of('Contents'), pdf.context.obj([]));
-      for (const [emb, at] of draws) page.drawPage(emb, at);
-      if (extra) {
-        extra.np.node.set(PDFLib.PDFName.of('Contents'), pdf.context.obj([])); extra.np.node.set(PDFLib.PDFName.of('Resources'), pdf.context.obj({})); // it only shows pieces
-        pdf.insertPage(+pi + 1, extra.np);
-        for (const [emb, at] of extra.draws) extra.np.drawPage(emb, at);
-        inserted.push(+pi);
-      }
+      pages = pdf.getPages();
     }
-    pages = pdf.getPages();
-    const outIndex = (i) => i + inserted.filter((x) => x < i).length;
-    const moved = (f0) => { // items below a grown row move down with the page content, or to the continuation page
-      const f = { ...f0, pageOut: outIndex(f0.page) };
-      const list = cuts[f.page]; if (!list) return f;
-      const fl = flows[f.page], H0 = state.pages[f.page].vp1.height;
-      if (fl && f.y * H0 >= fl.S - 0.5 && f.y * H0 < fl.F) {
-        const dy = fl.to - fl.S;
-        return { ...f, pageOut: f.pageOut + 1, y: f.y + dy / H0, cover: f.cover && { ...f.cover, y: f.cover.y + dy / H0 } };
-      }
-      const H = state.pages[f.page].vp1.height, below = (vy) => list.reduce((a, c) => a + (vy > c.v - 0.5 ? c.d : 0), 0);
-      const dy = below(f.y * H); if (!dy && !f.cover) return f;
-      const out = { ...f, y: f.y + dy / H };
-      if (f.cover) out.cover = { ...f.cover, y: f.cover.y + below(f.cover.y * H) / H };
-      return out;
+    const moved = (f0) => { // where an item ends up after the flow
+      const H0 = state.pages[f0.page].vp1.height, pos = flowPos(flow, f0.page, f0.y * H0), dy = pos.vy - f0.y * H0;
+      return { ...f0, pageOut: pos.page, y: pos.vy / H0, cover: f0.cover && { ...f0.cover, y: f0.cover.y + dy / H0 } };
     };
     for (const f0 of state.fields) {
       const f = moved(f0);
@@ -1543,7 +1584,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       let fobjSerif = false;
       try { const fobj = page.commonObjs.get(it.fontName); name = fobj.name || ''; fobjSerif = !!fobj.isSerifFont; ofont = encCache[it.fontName] !== undefined ? encCache[it.fontName] : (encCache[it.fontName] = fontEncoder(fobj, it.fontName)); } catch { /* font not loaded */ }
       const fam = /mono|courier/i.test(style.fontFamily + name) ? 'mono' : /serif/i.test(style.fontFamily) && !/sans/i.test(style.fontFamily) || /times|georgia|garamond|roman|palatino|antiqua|cambria|bookman|century|baskerville|caslon|didot|bodoni|minion|constantia|sylfaen|serif(?!.*sans)/i.test(name) || fobjSerif ? 'serif' : 'sans';
-      out.push({ key: p.index + ':' + k, str: it.str, size, left: tx[4], base: tx[5], width: it.width * p.vp1.scale, font: fam, bold: /bold|black|heavy|semibold/i.test(name), ofont, fn: it.fontName });
+      out.push({ key: p.index + ':' + k, str: it.str, size, left: tx[4], base: tx[5], width: it.width * p.vp1.scale, font: fam, bold: /bold|black|heavy|semibold/i.test(name), italic: /italic|oblique/i.test(name), fname: name.replace(/^[A-Z]{6}\+/, ''), ofont, fn: it.fontName });
     });
     return (p.textItems = mergeRuns(out));
   }
@@ -1592,7 +1633,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     for (const it of p.textItems || []) {
       if (used.has(it.key)) continue;
       const b = document.createElement('button'); b.type = 'button'; b.className = 'tbox'; b.title = 'Edit this text';
-      b.style.left = (it.left / W) * 100 + '%'; b.style.top = ((it.base - it.size * 0.85) / H) * 100 + '%';
+      const vy = it.base - it.size * 0.85, pos = flowPos(state.flow, p.index, vy); if (pos.page !== p.index) continue; // that text moved to another page
+      b.style.left = (it.left / W) * 100 + '%'; b.style.top = (pos.vy / H) * 100 + '%';
       b.style.width = (it.width / W) * 100 + '%'; b.style.height = ((it.size * 1.1) / H) * 100 + '%';
       b.addEventListener('pointerdown', (e) => e.stopPropagation());
       b.addEventListener('click', (e) => { e.stopPropagation(); startEdit(p, it); });
@@ -1604,7 +1646,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     if (p.lines) return p.lines;
     const page = await state.pdfDoc.getPage(p.index + 1);
     const ops = await page.getOperatorList({ intent: 'print' }), O = pdfjsLib.OPS;
-    const V = [], Hz = [], stack = [];
+    const V = [], Hz = [], IMG = [], stack = [];
     let ctm = [1, 0, 0, 1, 0, 0];
     const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
     const pt = (x, y) => p.vp1.convertToViewportPoint(ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]);
@@ -1619,6 +1661,10 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       else if (fn === O.transform) ctm = mul(ctm, args);
       else if (fn === O.paintFormXObjectBegin) { stack.push(ctm.slice()); if (args[0]) ctm = mul(ctm, args[0]); }
       else if (fn === O.paintFormXObjectEnd) ctm = stack.pop() || ctm;
+      else if (fn === O.paintImageXObject || fn === O.paintInlineImageXObject || fn === O.paintImageMaskXObject) { // the image fills the unit square
+        const cs = [pt(0, 0), pt(1, 0), pt(0, 1), pt(1, 1)], ys = cs.map((c) => c[1]), xs = cs.map((c) => c[0]);
+        IMG.push({ x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) });
+      }
       else if (fn === O.constructPath) {
         const [pops, c] = args; let k = 0, cur = null, start = null;
         for (const op of pops) {
@@ -1638,7 +1684,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
         }
       }
     }
-    return (p.lines = { V, H: Hz });
+    return (p.lines = { V, H: Hz, IMG });
   }
   // The space the edited text may fill: up to the next border on the right and down to the cell's bottom border.
   function cellFor(p, it) {
@@ -1660,19 +1706,115 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       for (const h of p.lines.H) if (h.y > 2 && h.y < H - 2 && h.x1 - h.x0 < W * 0.995) iv.push([h.y - 0.5, h.y + 0.5]);
       for (const h of p.lines.H) if (h.y > 2 && h.y < H - 2 && h.x1 - h.x0 >= W * 0.995) iv.push([h.y - 0.5, h.y + 0.5]); // edge of a full-width band, such as a footer background
       for (const v of p.lines.V) if (v.y1 - v.y0 < H * 0.5) iv.push([v.y0, v.y1]); // page-sized rectangles are backgrounds, not content
+      for (const im of p.lines.IMG || []) if (im.y1 - im.y0 < H * 0.5) iv.push([im.y0, im.y1]); // logos and stamps, not page-sized backgrounds
     }
     iv.sort((a, b) => a[0] - b[0]);
     const cl = [];
     for (const [s0, e0] of iv) { const c = cl[cl.length - 1]; if (c && s0 <= c[1] + 4) c[1] = Math.max(c[1], e0); else cl.push([s0, e0]); }
     let F = H - 18;
-    for (let k = cl.length - 1; k > 0; k--) { if (cl[k][0] <= H * 0.8) break; if (cl[k][0] - cl[k - 1][1] >= 8) { F = cl[k][0]; break; } } // lowest clear gap
-    let Hb = 54;
-    for (let k = 1; k < cl.length; k++) { if (cl[k - 1][1] > H * 0.25) break; if (cl[k][0] - cl[k - 1][1] >= 12) { Hb = cl[k - 1][1]; break; } }
+    const rules = p.lines ? p.lines.H.filter((h) => h.x1 - h.x0 >= W * 0.97 && h.y > H * 0.75 && h.y < H - 2).map((h) => h.y) : []; // full-width band or rule; table borders are narrower
+    if (rules.length) F = Math.min(...rules) - 1; // a wide rule near the bottom marks the footer
+    else for (let k = cl.length - 1; k > 0; k--) { if (cl[k][0] <= H * 0.8) break; if (cl[k][0] - cl[k - 1][1] >= 8) { F = cl[k][0]; break; } } // otherwise the lowest clear gap
+    let Hb = cl.length ? cl[0][0] - 2 : 54; // header text, if any, sits in the top 14% and ends at a clear gap
+    for (let k = 1; k < cl.length; k++) { if (cl[k][0] > H * 0.14) break; if (cl[k][0] - cl[k - 1][1] >= 10) Hb = cl[k - 1][1]; }
+    for (const im of (p.lines && p.lines.IMG) || []) if (im.y0 < H * 0.14 && im.y1 - im.y0 < H * 0.3) Hb = Math.max(Hb, im.y1); // a logo at the top is header
     const body = cl.filter((c) => c[1] < F), maxBody = body.length ? Math.max(...body.map((c) => c[1])) : Hb;
     const breaks = (p.lines ? p.lines.H.filter((h) => h.x1 - h.x0 > 20 && h.x1 - h.x0 < W * 0.995 && h.y < F).map((h) => h.y) : [])
       .concat(cl.filter((c) => c[0] < F && c[0] > Hb).map((c) => c[0] - 1));
     const gaps = cl.filter((c) => c[0] < F && c[0] > Hb).map((c) => c[0] - 1);
-    return (p.layout = { F, Hb, maxBody, gaps, free: Math.max(0, F - 6 - maxBody), breaks: [...new Set(breaks.map((y) => Math.round(y * 2) / 2))].sort((a, b) => a - b) });
+    const first = cl.find((c) => c[0] > Hb + 0.5 && c[0] < F), straddle = cl.some((c) => c[0] <= Hb && c[1] > Hb + 2);
+    const B = straddle ? Hb + 1 : first ? first[0] - 1 : Hb + 6; // body starts right under the header
+    return (p.layout = { F, Hb, B, maxBody, gaps, free: Math.max(0, F - 6 - maxBody), breaks: [...new Set(breaks.map((y) => Math.round(y * 2) / 2))].sort((a, b) => a - b) });
+  }
+  // Flow: when rows grow, the body slides down like in a word processor. Rows that no longer fit move to the top of
+  // the next page's body and push its content down, cascading through the document; anything left over goes on
+  // new pages at the end. computeFlow() lists, for each page, the pieces to draw (source page, source band, where
+  // it lands), and maps where every original spot ends up. The live view and the saved PDF both use it.
+  function liveCuts(p) {
+    const H = p.vp1.height;
+    return state.fields.filter((f) => f.page === p.index && f.grow && f.growBy > 0.5 && f.box && f.box.bottom != null)
+      .map((f) => ({ v: f.box.bottom * H, d: f.growBy })).sort((a, b) => a.v - b.v);
+  }
+  async function ensureLayout(p) {
+    if (!p.layout) { await pageTextItems(p); try { await pageLines(p); } catch (e) { console.error(e); } pageLayout(p); }
+    return p.layout;
+  }
+  function computeFlow() {
+    const N = state.pages.length, res = { pages: Array(N).fill(null), extra: [], maps: {} };
+    const g = 1.4, sh = 0.8; let carry = [];
+    const mapAdd = (src, s0, s1, page, d) => (res.maps[src] = res.maps[src] || []).push({ s0, s1, page, off: d - s0 });
+    for (let i = 0; i < N; i++) {
+      const p = state.pages[i], cuts = liveCuts(p);
+      if ((!cuts.length && !carry.length) || !p.layout || p.rotate) { carry = []; continue; }
+      const L = p.layout, B = L.B, F = L.F, end = L.maxBody, Hh = p.vp1.height, ops = [];
+      ops.push({ src: i, s0: 0, s1: B, d: 0 }); // header
+      let y = B;
+      for (const c of carry) { ops.push({ src: c.src, s0: c.s0, s1: c.s1, d: y }); mapAdd(c.src, c.s0, c.s1, i, y); y += c.s1 - c.s0; }
+      if (carry.length) y += 4;
+      const base = y - B, D = cuts.reduce((a, c) => a + c.d, 0);
+      let S = null; // rows from here on continue on the next page
+      if (end + base + D > F - 6) {
+        const lastV = cuts.length ? cuts[cuts.length - 1].v : B;
+        const fits = (yy) => yy >= lastV - 1 && yy > B + 1 && yy + base + D <= F - 6;
+        const between = L.gaps.filter(fits), rows = L.breaks.filter(fits); // whole blocks first, then row borders
+        S = between.length ? Math.max(...between) : rows.length ? Math.max(...rows) : Math.max(lastV, B + 2);
+      }
+      let src = B, shift = base;
+      for (const c of cuts) {
+        const sTop = c.v - g - sh, sBot = c.v - g;
+        if (sTop <= src || (S != null && sBot > S)) continue;
+        ops.push({ src: i, s0: src, s1: sTop, d: src + shift, keepTo: sBot }); mapAdd(i, src, sTop, i, src + shift); // its text includes the thin slice below
+        ops.push({ src: i, s0: sTop, s1: sBot, d: sTop + shift, dh: sh + c.d, slice: true }); // stretches the cell's side borders
+        shift += c.d; src = sBot;
+      }
+      const stop = S != null ? S : Math.min(F, end + 2);
+      if (stop > src) { ops.push({ src: i, s0: src, s1: stop, d: src + shift }); mapAdd(i, src, stop, i, src + shift); }
+      ops.push({ src: i, s0: F, s1: Hh, d: F }); // the footer stays where it is
+      res.pages[i] = ops;
+      carry = S != null && Math.min(F, end + 2) > S ? [{ src: i, s0: S, s1: Math.min(F, end + 2) }] : [];
+    }
+    const lastP = state.pages[N - 1];
+    if (carry.length && lastP && lastP.layout) { // left over after the last page: a new page with the same header and footer
+      const L = lastP.layout, ops = [{ src: N - 1, s0: 0, s1: L.B, d: 0 }], idx = N + res.extra.length; let y = L.B;
+      for (const c of carry) { ops.push({ src: c.src, s0: c.s0, s1: c.s1, d: y }); mapAdd(c.src, c.s0, c.s1, idx, y); y += c.s1 - c.s0; }
+      ops.push({ src: N - 1, s0: L.F, s1: lastP.vp1.height, d: L.F });
+      res.extra.push(ops);
+    }
+    return res;
+  }
+  function flowPos(flow, page, vy) {
+    const m = flow && flow.maps[page];
+    if (m) for (const s of m) if (vy >= s.s0 - 0.5 && vy < s.s1) return { page: s.page, vy: vy + s.off };
+    return { page, vy };
+  }
+  let relayoutTimer = 0, relayoutRun = 0;
+  function queueRelayout() { clearTimeout(relayoutTimer); relayoutTimer = setTimeout(relayoutAll, 40); }
+  async function relayoutAll() {
+    const run = ++relayoutRun, grows = state.fields.some((f) => f.grow && f.growBy > 0.5);
+    if (grows) for (const p of state.pages) { await ensureLayout(p); if (run !== relayoutRun) return; }
+    const flow = grows ? computeFlow() : null; state.flow = flow;
+    for (const p of state.pages) drawLive(p, flow && flow.pages[p.index]);
+    const last = state.pages[state.pages.length - 1];
+    if (last) {
+      if (!last.flowEl) { last.flowEl = el('div', 'flowmark', '<span></span>'); last.overlay.append(last.flowEl); }
+      const extra = flow ? flow.extra.length : 0;
+      last.flowEl.hidden = !extra;
+      if (extra) { last.flowEl.style.top = (last.layout.F / last.vp1.height) * 100 + '%'; last.flowEl.querySelector('span').textContent = 'The saved PDF gets ' + plural(extra, 'more page') + ' after this one'; }
+    }
+    for (const f of state.fields) if (f.el) place(f);
+    if (editing) state.pages.forEach(renderTextBoxes);
+  }
+  function drawLive(p, ops) {
+    const live = p.liveCv;
+    if (!ops) { live.hidden = true; return; }
+    const cv = p.wrap.querySelector('canvas:not(.live)'), k = cv.height / p.vp1.height;
+    live.width = cv.width; live.height = cv.height;
+    const x = live.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, live.width, live.height);
+    for (const o of ops) {
+      const sp = state.pages[o.src], sc = sp.wrap.querySelector('canvas:not(.live)'), ks = sc.height / sp.vp1.height, h = o.s1 - o.s0;
+      if (h > 0.01) x.drawImage(sc, 0, o.s0 * ks, sc.width, h * ks, 0, o.d * k, cv.width, (o.dh ?? h) * k);
+    }
+    live.hidden = false;
   }
   // Wrap text inside its cell, and shrink the font until it fits the cell's height.
   function fitText(f) {
@@ -1684,24 +1826,27 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     const ch = P.overlay.clientHeight, Hp = P.vp1.height, minFs = 5 / Hp;
     const others = state.fields.filter((o) => o !== f && o.page === f.page && o.grow).reduce((a, o) => a + (o.growBy || 0), 0);
     const free = Math.max(0, (P.freeBelow || 0) - others), L = P.layout, cutY = f.box.bottom != null ? f.box.bottom * Hp : 0;
-    const flow = !!(f.grow && L && L.breaks.some((y) => y >= cutY - 1)); // rows below can move to a new page
-    const room = f.grow ? (flow ? Math.max(free, L.F - 6 - cutY - others) : free) : 0;
-    const maxH = (f.box.h + room / Hp) * ch;
+    const flow = !!(f.grow && L); // the rows below can always flow on to the next page
+    const room = f.grow ? (flow ? Math.max(free, L.F - 6 - cutY) : free) : 0;
     f.fs = f.fs0; place(f);
-    for (let i = 0; i < 40 && t.scrollHeight > maxH + 1 && f.fs > minFs; i++) { f.fs = Math.max(minFs, f.fs * 0.93); place(f); }
-    f.growBy = f.grow ? Math.max(0, Math.ceil((t.scrollHeight / ch - f.box.h) * Hp)) : 0;
+    if (f.h0 == null && f.el.isConnected && t.scrollHeight) f.h0 = t.scrollHeight / ch; // height of the original text as clicked
+    const baseH = Math.max(f.box.h, f.h0 || 0), maxH = (baseH + room / Hp) * ch;
+    const tol = f.fs * ch * 0.35; // room for descenders under the last line
+    for (let i = 0; i < 40 && t.scrollHeight > maxH + tol && f.fs > minFs; i++) { f.fs = Math.max(minFs, f.fs * 0.93); place(f); }
+    f.growBy = f.grow ? Math.max(0, Math.ceil(((t.scrollHeight - tol) / ch - baseH) * Hp)) : 0;
     let tag = f.el.querySelector('.growtag');
     if (f.growBy > 0) {
       if (!tag) { tag = el('span', 'growtag'); f.el.append(tag); }
-      tag.textContent = 'Row grows ' + f.growBy + ' pt' + (f.growBy > free ? '; the rows below continue on a new page' : '') + ' in the saved PDF';
+      tag.textContent = 'Row +' + f.growBy + ' pt';
     } else if (tag) tag.remove();
+    queueRelayout();
   }
   // Same line breaks for the downloaded PDF, measured with the font shown on screen.
   function wrapLines(f, text, W) {
     if (!f.box) return text.split('\n');
     const maxW = f.box.w * W, k = (f.fs * state.pages[f.page].vp1.height) / 100, out = [];
-    mctx.font = (f.italic && !f.ofont ? 'italic ' : '') + (f.bold && !f.ofont ? '700 ' : '') + '100px ' + (f.ofont ? '"' + f.ofont.loaded + '", ' : '') + FONT_CSS[f.font || 'sans'];
-    const size = f.fs * state.pages[f.page].vp1.height, wd = f.ofont && f.ofont.wd && Object.keys(f.ofont.wd).length ? f.ofont.wd : null;
+    mctx.font = (f.italic ? 'italic ' : '') + (f.bold ? '700 ' : '') + '100px ' + screenFamily(f);
+    const size = f.fs * state.pages[f.page].vp1.height, wd = useOrig(f) && f.ofont.wd && Object.keys(f.ofont.wd).length ? f.ofont.wd : null;
     const measure = (s) => wd && [...s].every((ch) => wd[ch] || ch === ' ')
       ? [...s].reduce((a, ch) => a + (wd[ch] || (wd[' '] ?? f.ofont.dw * 0.5)), 0) / 1000 * size // the PDF font's own widths
       : mctx.measureText(s).width * k;
@@ -1728,7 +1873,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     const { bg, ink } = sampleColors(p, box);
     const f = {
       id: ++uid, page: p.index, type: 'text', text: it.str, fs: it.size / H, x: it.left / W, y: (it.base - it.size) / H,
-      font: it.font, bold: it.bold, color: ink, srcKey: it.key, ofont: it.ofont,
+      font: it.font, bold: it.bold, italic: it.italic, fname: it.fname, color: ink, srcKey: it.key, ofont: it.ofont,
       cover: { x: box.l / W, y: box.t / H, w: box.w / W, h: box.h / H, color: bg },
     };
     const cell = cellFor(p, it);
@@ -1745,11 +1890,27 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   });
 
   /* ---------- formatting toolbar and the tools panel toggle ---------- */
+  // The PDF's own font is used only when it has every letter typed; otherwise the line uses a standard font, on screen and in the PDF.
+  const useOrig = (f) => !!f.ofont && !(f.text || '').split('\n').some((l) => encodeOrig(f.ofont, l) === null);
+  // On screen, edited text uses the installed font that matches the PDF's font (with its bold or italic), because
+  // the PDF's embedded copy usually cannot be shown by the browser. The saved PDF still uses the embedded font.
+  const FAMILY_ALIASES = [
+    [/palatino/i, '"Palatino Linotype", Palatino, "Book Antiqua"'], [/book ?antiqua/i, '"Book Antiqua", "Palatino Linotype", Palatino'],
+    [/calibri/i, 'Calibri, Carlito'], [/cambria/i, 'Cambria, Caladea'], [/arial ?narrow/i, '"Arial Narrow", Arial'], [/arial/i, 'Arial, Helvetica'],
+    [/helvetica/i, 'Helvetica, Arial'], [/times/i, '"Times New Roman", Times'], [/georgia/i, 'Georgia'], [/garamond/i, 'Garamond, "EB Garamond"'],
+    [/verdana/i, 'Verdana'], [/tahoma/i, 'Tahoma'], [/segoe/i, '"Segoe UI"'], [/century ?gothic/i, '"Century Gothic"'], [/century/i, '"Century Schoolbook", Century'],
+    [/courier/i, '"Courier New", Courier'], [/bookman/i, '"Bookman Old Style"'], [/trebuchet/i, '"Trebuchet MS"'], [/aptos/i, 'Aptos'], [/roboto/i, 'Roboto'],
+  ];
+  function screenFamily(f) {
+    const original = !f.ofontOff && (f.ofont || f.fname); // still in the PDF's font (not switched in the toolbar)
+    const hit = original && FAMILY_ALIASES.find(([re]) => re.test((f.ofont && f.ofont.base) || f.fname || ''));
+    return (hit ? hit[1] + ', ' : '') + FONT_CSS[f.font || 'sans'];
+  }
   function styleText(f) {
     const t = f.el && f.el.querySelector('.txt'); if (!t) return;
-    t.style.fontFamily = f.ofont ? '"' + f.ofont.loaded + '", ' + FONT_CSS[f.font || 'sans'] : FONT_CSS[f.font || 'sans']; // the PDF's own font, as loaded by pdf.js
-    t.style.fontWeight = f.bold && !f.ofont ? '700' : '';
-    t.style.fontStyle = f.italic && !f.ofont ? 'italic' : '';
+    t.style.fontFamily = screenFamily(f);
+    t.style.fontWeight = f.bold ? '700' : '';
+    t.style.fontStyle = f.italic ? 'italic' : '';
     t.style.color = f.color || '';
   }
   const fbar = $('#fmtbar');
