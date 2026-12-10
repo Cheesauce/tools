@@ -1306,6 +1306,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     const form = pdf.getForm();
     const uniq = (prefix) => { let i = 1, n; do { n = prefix + '_' + i++; } while (form.getFieldMaybe(n)); return n; };
     const srcCache = {}, srcOf = (i) => srcCache[i] || (srcCache[i] = pageSource(pdf, pages[i])); // read pages before any is redrawn
+    for (const f of state.fields) if (f.cover) srcOf(f.page); // read now: reading a page after drawing on it freezes pdf-lib's copy and drops later drawing
     const grows = state.fields.some((f) => f.grow && f.growBy > 0.5);
     let flow = null;
     if (grows) { for (const p of state.pages) await ensureLayout(p); flow = computeFlow(); }
