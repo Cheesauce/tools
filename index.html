@@ -279,6 +279,9 @@ label.mini .input { height: 38px; width: auto; padding: 0 10px; color: var(--ink
 .dropzone svg { width: 40px; height: 40px; color: var(--accent); }
 .dropzone strong { font-size: 18px; color: var(--ink); }
 .dropzone .btn { margin-top: 8px; }
+.resume { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; max-width: 640px; margin: 0 auto 16px; padding: 14px 16px; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--raised); color: var(--ink); }
+.resume p { flex: 1 1 260px; margin: 0; font-size: 14px; }
+.resume p small { display: block; color: var(--muted); }
 .ws.over .dropzone, .ws.over .cards, .ws.over .pagegrid { outline: 2px dashed var(--accent); outline-offset: 8px; border-radius: 16px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 14px; }
 .card { position: relative; display: grid; gap: 6px; align-content: start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--raised); min-width: 0; }
@@ -718,7 +721,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       pagesEl.innerHTML = '<div class="loading">This file could not be opened. Check that it is a PDF and is not password protected.</div>';
       return false;
     }
-    state.bytes = bytes; state.name = name; state.pdfDoc = doc;
+    state.bytes = bytes; state.name = name; state.pdfDoc = doc; autosave();
     $('#fileName').textContent = name; $('#downloadBtn').disabled = false;
     pagesEl.innerHTML = '';
     const items = [];
@@ -821,8 +824,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   const snapshot = () => JSON.stringify(state.fields.map(({ el, coverEl, coverEl2, ...d }) => d));
   function commit() {
     const s = snapshot(); if (s === hist.last) return;
-    hist.past.push(hist.last); if (hist.past.length > 100) hist.past.shift();
-    hist.future = []; hist.last = s;
+    hist.past.push(hist.last); // no limit: every step can be undone
+    hist.future = []; hist.last = s; autosave();
   }
   function resetHistory() { hist.past = []; hist.future = []; hist.last = '[]'; }
   function restore(s) {
@@ -2789,6 +2792,34 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   $('#findNext').addEventListener('click', () => goHit(find.i + 1));
   $('#findClose').addEventListener('click', clearFind);
 
+  /* ---------- autosave: the open PDF and its edits are kept in this browser, so a reload or lost connection loses nothing ---------- */
+  const idb = () => new Promise((res, rej) => { const q = indexedDB.open('papeles', 1); q.onupgradeneeded = () => q.result.createObjectStore('kv'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  async function kv(mode, fn) { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction('kv', mode), q = fn(t.objectStore('kv')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); }); }
+  let saveTimer = 0;
+  function autosave(now) {
+    clearTimeout(saveTimer);
+    const run = () => { if (!state.bytes) return; kv('readwrite', (st) => st.put({ bytes: state.bytes, name: state.name, fields: snapshot(), t: Date.now() }, 'last')).catch(() => { /* storage full or blocked: nothing kept */ }); };
+    now ? run() : (saveTimer = setTimeout(run, 600));
+  }
+  const clearSaved = () => kv('readwrite', (st) => st.delete('last')).catch(() => {});
+  addEventListener('pagehide', () => { clearTimeout(typingTimer); commit(); autosave(true); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(typingTimer); commit(); autosave(true); } });
+  async function offerResume() {
+    let s; try { s = await kv('readonly', (st) => st.get('last')); } catch { return; }
+    if (!s || !s.bytes || state.bytes) return;
+    const n = JSON.parse(s.fields || '[]').length, card = el('div', 'resume');
+    card.innerHTML = '<p><strong></strong><small></small></p><button type="button" class="btn primary">Resume</button><button type="button" class="btn">Start new</button>';
+    card.querySelector('strong').textContent = 'Continue where you left off: ' + s.name;
+    card.querySelector('small').textContent = 'Saved in this browser ' + new Date(s.t).toLocaleString() + ' · ' + n + (n === 1 ? ' edit' : ' edits');
+    const [go, fresh] = card.querySelectorAll('button');
+    go.addEventListener('click', async () => {
+      card.remove();
+      if (await openPdf(new Uint8Array(s.bytes), s.name)) { restore(s.fields || '[]'); resetHistory(); hist.last = s.fields || '[]'; toast('Restored your last session.'); if (view !== 'sign') renderView(); }
+    });
+    fresh.addEventListener('click', () => { card.remove(); clearSaved(); });
+    pagesEl.prepend(card);
+  }
+
   function showEmptySign() {
     pagesEl.innerHTML = '';
     pagesEl.append(dropzone('Open a PDF to get started', 'Drop a file here, or paste it with Ctrl/Cmd+V. Your file stays on this device.', () => $('#fileInput').click(), 'Choose a PDF'));
@@ -2852,7 +2883,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   renderLibrary();
   const startView = location.hash.slice(1);
   if (VIEW_INFO[startView]) setView(startView);
-  showEmptySign(); renderView();
+  showEmptySign(); renderView(); offerResume();
 })();
 </script>
 </body>
