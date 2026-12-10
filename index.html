@@ -712,7 +712,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
 
   /* ---------- rendering ---------- */
   async function openPdf(bytes, name, keepHistory) {
-    state.fields = []; state.pages = []; state.selected = null; if (!keepHistory) resetHistory(); clearFind(); state.flow = null; if (editing) setEditing(false); disarm();
+    state.fields = []; state.pages = []; state.selected = null; updateFmtBar(); if (!keepHistory) resetHistory(); clearFind(); state.flow = null; if (editing) setEditing(false); disarm();
     pagesEl.innerHTML = '<div class="loading">Opening ' + name.replace(/[<>&]/g, '') + '</div>';
     let doc;
     try {
@@ -1011,7 +1011,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       e.preventDefault(); (k === 'y' || e.shiftKey) ? redo() : undo(); return;
     }
     if (e.key === 'Escape') { if (editing && !document.activeElement?.isContentEditable) setEditing(false); disarm(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
-    const typingNow = document.activeElement && document.activeElement.isContentEditable;
+    const typingNow = isTyping(document.activeElement); // Backspace in the size box or any field edits that field, not the item
     if ((e.key === 'Delete' || e.key === 'Backspace') && state.selected && !typingNow) { e.preventDefault(); removeField(state.selected); }
   });
   $('#chipCancel').addEventListener('click', () => { if (editing) setEditing(false); else disarm(); });
