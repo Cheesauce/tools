@@ -362,6 +362,13 @@ dialog.pv[open] { display: grid; grid-template-rows: auto 1fr auto; }
   border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink); font-weight: 700; font-size: 13px; cursor: pointer; box-shadow: var(--shadow);
 }
 .paneltoggle svg { width: 16px; height: 16px; }
+.pagejump {
+  position: sticky; top: 12px; z-index: 6; display: flex; align-items: center; gap: 6px; width: max-content; margin: -34px 16px 4px auto; height: 34px; padding: 0 6px 0 12px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--raised); color: var(--ink); font-weight: 700; font-size: 13px; box-shadow: var(--shadow);
+}
+.pagejump[hidden] { display: none; }
+.pagejump input { width: 4.2em; height: 26px; padding: 0 6px; text-align: center; font-weight: 700; }
+.pagejump span { color: var(--muted); padding-right: 6px; }
 .layout.collapsed { grid-template-columns: 1fr; }
 .layout.collapsed .panel { display: none; }
 .fmtbar {
@@ -523,6 +530,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       <div class="chip" id="chip" hidden><span id="chipText">Click a page to place it</span><span class="editby" id="editBy" hidden role="group" aria-label="Edit by"><button type="button" data-m="line">Line</button><button type="button" data-m="para">Paragraph</button></span><button type="button" id="chipCancel">Cancel</button></div>
       <div class="findbar" id="findbar" hidden><span id="findText"></span><button type="button" id="findPrev" aria-label="Previous match">&#x2191;</button><button type="button" id="findNext" aria-label="Next match">&#x2193;</button><button type="button" id="findClose" aria-label="Close search">&#x2715;</button></div>
       <button type="button" class="paneltoggle" id="panelToggle" aria-expanded="true" aria-controls="toolsPanel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span>Hide tools</span></button>
+      <form class="pagejump" id="pageJump" hidden><label for="pjInput">Page</label><input id="pjInput" class="input" type="number" min="1" value="1" inputmode="numeric" aria-label="Go to page"><span id="pjTotal">/ 1</span></form>
       <div class="fmtbar" id="fmtbar" hidden role="toolbar" aria-label="Format the selected item">
         <span class="ftext">
           <select id="fFont" class="input" aria-label="Font"><option value="orig">Original font</option><optgroup label="Standard PDF fonts"><option value="sans">Helvetica</option><option value="serif">Times</option><option value="mono">Courier</option></optgroup></select>
@@ -636,6 +644,25 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
 (() => {
   const $ = (s) => document.querySelector(s);
   const pagesEl = $('#pages'), viewer = $('#viewer');
+  // Page jump: shows the page in view, and scrolls to a typed page number.
+  const pjForm = $('#pageJump'), pjInput = $('#pjInput'), pageEls = () => [...pagesEl.querySelectorAll('.page')];
+  function updatePageJump() {
+    const els = pageEls(); pjForm.hidden = !els.length; if (!els.length) return;
+    $('#pjTotal').textContent = '/ ' + els.length; pjInput.max = els.length;
+    if (document.activeElement === pjInput) return;
+    const mid = innerHeight / 2; let cur = 1;
+    els.forEach((el, i) => { if (el.getBoundingClientRect().top < mid) cur = i + 1; });
+    pjInput.value = cur;
+  }
+  pjForm.addEventListener('submit', (e) => {
+    e.preventDefault(); const els = pageEls(), n = Math.round(+pjInput.value);
+    if (!els.length || !n) return; const el = els[clamp(n, 1, els.length) - 1];
+    pjInput.blur(); el.scrollIntoView({ block: 'start' }); updatePageJump();
+  });
+  pjInput.addEventListener('focus', () => pjInput.select());
+  pjInput.addEventListener('blur', () => setTimeout(updatePageJump));
+  viewer.addEventListener('scroll', updatePageJump, { passive: true }); addEventListener('scroll', updatePageJump, { passive: true });
+  new MutationObserver(updatePageJump).observe(pagesEl, { childList: true, subtree: true });
   const SIG_FONTS = ['Mrs Saint Delafield', 'Great Vibes', 'Dancing Script', 'Homemade Apple', 'Caveat'];
   const LIB_KEY = 'countersign.library.v1';
 
