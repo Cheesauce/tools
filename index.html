@@ -768,7 +768,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       f = { id: ++uid, page: p.index, type: 'input', w, h, x: clamp(fx, 0, 1 - w), y: clamp(fy - h / 2, 0, 1 - h) };
     } else {
       const fs = 0.016;
-      f = { id: ++uid, page: p.index, type: 'text', text: a.type === 'date' ? todayString() : (a.text || 'Type here'), fs, x: clamp(fx, 0, 0.98), y: clamp(fy - fs * 0.6, 0, 0.98) };
+      f = { id: ++uid, page: p.index, type: 'text', text: a.type === 'date' ? todayString() : (a.text || 'Type here'), fs, x: clamp(fx, 0, 0.9), y: clamp(fy - fs * 0.6, 0, 0.98) };
+      f.tw = Math.max(0.08, Math.min(0.45, 0.97 - f.x)); // a box width, so long text wraps
     }
     e.preventDefault();
     addField(f);
@@ -871,7 +872,10 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     }
     if (f.type === 'image' || f.type === 'cb') f.el.style.width = f.w * 100 + '%';
     else if (f.type === 'input') { f.el.style.width = f.w * 100 + '%'; f.el.style.height = f.h * 100 + '%'; }
-    else f.el.querySelector('.txt').style.fontSize = 'calc(var(--ph) * ' + f.fs + ')';
+    else {
+      const t = f.el.querySelector('.txt'); t.style.fontSize = 'calc(var(--ph) * ' + f.fs + ')';
+      if (f.tw && !f.box) { f.el.style.width = f.tw * 100 + '%'; Object.assign(t.style, { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', width: '100%' }); }
+    }
   }
   function focusText(f, selectAll) {
     const t = f.el.querySelector('.txt'); t.focus();
@@ -922,7 +926,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
       e.preventDefault(); e.stopPropagation();
       const wasSelected = state.selected === f; select(f);
       const r = state.pages[f.page].overlay.getBoundingClientRect();
-      const sx = e.clientX, sy = e.clientY, ox = f.x, oy = f.y, ow = f.w, oh = f.h, ofs = f.fs;
+      const sx = e.clientX, sy = e.clientY, ox = f.x, oy = f.y, ow = f.type === 'text' && f.tw && !f.box ? f.tw : f.w, oh = f.h, ofs = f.fs;
       const resizing = e.target === handle; const elRect = el.getBoundingClientRect();
       let moved = false;
       try { el.setPointerCapture(e.pointerId); } catch { /* capture is optional */ }
@@ -933,6 +937,7 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
           if (f.type === 'image') f.w = clamp(ow + dx / r.width, 0.03, 1 - f.x);
           else if (f.type === 'cb') f.w = clamp(ow + Math.max(dx, dy) / r.width, 0.01, 0.2);
           else if (f.type === 'input') { f.w = clamp(ow + dx / r.width, 0.04, 1 - f.x); f.h = clamp(oh + dy / r.height, 0.012, 1 - f.y); }
+          else if (f.tw && !f.box) f.tw = clamp(ow + dx / r.width, 0.04, 1 - f.x); // drag sideways to set the wrap width
           else f.fs = clamp(ofs * (1 + dy / Math.max(elRect.height, 8)), 0.006, 0.08);
         } else {
           f.x = clamp(ox + dx / r.width, 0, 1 - elRect.width / r.width);
@@ -1889,8 +1894,8 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
   }
   // Same line breaks for the downloaded PDF, measured with the font shown on screen.
   function wrapLines(f, text, W) {
-    if (!f.box) return text.split('\n');
-    const maxW = f.box.w * W, k = (f.fs * state.pages[f.page].vp1.height) / 100, out = [];
+    if (!f.box && !f.tw) return text.split('\n');
+    const maxW = (f.box ? f.box.w : f.tw) * W, k = (f.fs * state.pages[f.page].vp1.height) / 100, out = [];
     mctx.font = (f.italic ? 'italic ' : '') + (f.bold ? '700 ' : '') + '100px ' + screenFamily(f);
     const size = f.fs * state.pages[f.page].vp1.height, wd = f.ofont && !f.ofontOff && f.ofont.wd && Object.keys(f.ofont.wd).length ? f.ofont.wd : null;
     const measure = (s) => wd
