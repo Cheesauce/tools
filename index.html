@@ -169,7 +169,7 @@ button, input, select { font: inherit; color: inherit; }
 body.placing .overlay { cursor: crosshair; }
 body.placing .page { outline: 1px dashed var(--accent); outline-offset: 4px; }
 
-.field { position: absolute; touch-action: none; cursor: move; user-select: none; }
+.field { position: absolute; touch-action: pan-x pan-y pinch-zoom; cursor: move; user-select: none; }
 .field.image img { display: block; width: 100%; height: auto; pointer-events: none; }
 .field.text .txt {
   display: block; white-space: pre; font-family: Helvetica, Arial, sans-serif; line-height: 1.2;
@@ -178,6 +178,7 @@ body.placing .page { outline: 1px dashed var(--accent); outline-offset: 4px; }
 .field.text .txt:focus { cursor: text; }
 .field::after { content: ""; position: absolute; inset: -3px; border: 1px dashed transparent; border-radius: 3px; pointer-events: none; }
 .field:hover::after { border-color: rgb(181 42 45 / .5); }
+.field.selected { touch-action: none; } /* a finger only drags a box once it is selected */
 .field.selected::after { border: 1.5px solid #b52a2d; }
 .field .handle, .field .x { display: none; position: absolute; }
 .field.selected .handle, .field.selected .x { display: grid; }
@@ -748,8 +749,17 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     $('#toolInput').setAttribute('aria-pressed', a && a.type === 'input' ? 'true' : 'false');
     document.querySelectorAll('.sig').forEach((el) => el.setAttribute('aria-pressed', a && a.libId === el.dataset.id ? 'true' : 'false'));
   }
+  // Act on a tap or click only: a press that turns into a scroll or pan does nothing.
   function onOverlayDown(e) {
-    if (e.target !== e.currentTarget) return;
+    if (e.target !== e.currentTarget || e.button > 0) return;
+    const ov = e.currentTarget, sx = e.clientX, sy = e.clientY;
+    const done = (ev) => {
+      ov.removeEventListener('pointerup', done); ov.removeEventListener('pointercancel', done);
+      if (ev.type === 'pointerup' && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 8) placeAt({ currentTarget: ov, clientX: sx, clientY: sy, preventDefault() {} });
+    };
+    ov.addEventListener('pointerup', done); ov.addEventListener('pointercancel', done);
+  }
+  function placeAt(e) {
     const p = state.pages[+e.currentTarget.dataset.page];
     if (!state.armed) { select(null); return; }
     const r = e.currentTarget.getBoundingClientRect();
@@ -922,7 +932,14 @@ dialog.lb::backdrop { background: rgb(0 0 0 / .6); }
     el.addEventListener('pointerdown', (e) => {
       if (e.target === x) return;
       const txt = f.type === 'text' ? el.querySelector('.txt') : null;
-      if (txt && document.activeElement === txt && e.target === txt) return; // let the caret move while editing
+      if (txt && document.activeElement === txt && e.target === txt) return;
+      if (e.pointerType === 'touch' && state.selected !== f) { // first tap selects; a swipe over it still scrolls the page
+        const tx = e.clientX, ty = e.clientY, end = (ev) => {
+          el.removeEventListener('pointerup', end); el.removeEventListener('pointercancel', end);
+          if (ev.type === 'pointerup' && Math.hypot(ev.clientX - tx, ev.clientY - ty) < 8) { select(f); updateFmtBar(); }
+        };
+        el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); return;
+      } // let the caret move while editing
       e.preventDefault(); e.stopPropagation();
       const wasSelected = state.selected === f; select(f);
       const r = state.pages[f.page].overlay.getBoundingClientRect();
